@@ -27,5 +27,31 @@ export const walletsByPhone = (wallets) => new Map((wallets || []).map((w) => [p
 /** An order paid from a wallet has this payment method (set by the server, never typed). */
 export const WALLET_METHOD = 'Wallet';
 
-/** True when the order was paid from the customer's wallet. */
-export const paidFromWallet = (order) => order?.status === 'paid' && order?.paymentMethod === WALLET_METHOD;
+/** How the rest of a part-wallet order is paid at the counter. */
+export const REST_METHODS = ['Cash', 'Card'];
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/**
+ * QAR of a paid order that came from the wallet: the whole total when its
+ * method is Wallet, else the wallet part of a part-wallet order (client,
+ * 30 Nov 2026: 300 bill = 200 from the wallet + 100 Cash). 0 when none.
+ */
+export const walletPart = (order) => {
+  if (order?.status !== 'paid') return 0;
+  if (order.paymentMethod === WALLET_METHOD) return round2(order.total);
+  return round2(Math.min(Number(order.walletPaid) || 0, Number(order.total) || 0));
+};
+
+/** True when any of the order was paid from the customer's wallet. */
+export const paidFromWallet = (order) => walletPart(order) > 0;
+
+/** True when part was paid from the wallet and the rest by Cash / Card. */
+export const partWallet = (order) => paidFromWallet(order) && order.paymentMethod !== WALLET_METHOD;
+
+/** "Wallet" or "Wallet QAR 200 + Cash QAR 100", for tables and receipts. */
+export function walletPaymentText(order) {
+  if (!partWallet(order)) return 'Wallet';
+  const w = walletPart(order);
+  return `Wallet ${formatQar(w)} + ${order.paymentMethod} ${formatQar(round2(Number(order.total) - w))}`;
+}

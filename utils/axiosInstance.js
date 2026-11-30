@@ -358,8 +358,14 @@ export const walletService = {
     /** Super Admin only. body: { phone, amount, payment_method, note } */
     refund: (body) => api.post(API_PATHS.WALLET.REFUND, body),
 
-    /** Pays a whole order from its customer's wallet → { wallet, paid } */
-    payOrder: (bookingId) => api.post(API_PATHS.WALLET.PAY, { booking_id: bookingId }),
+    /**
+     * Pays an order from its customer's wallet → { wallet, paid, rest, rest_method }.
+     * Whole order by default; with { amount, rest_method } only the amount comes
+     * from the wallet and the rest is paid by rest_method (Cash / Card).
+     */
+    payOrder: (bookingId, { amount, rest_method } = {}) =>
+      api.post(API_PATHS.WALLET.PAY, { booking_id: bookingId, ...(amount !== undefined ? { amount, rest_method } : {}) }),
+
 
     /** Gives a wallet payment back and marks the order unpaid → { wallet, returned } */
     undoPayment: (bookingId) => api.post(API_PATHS.WALLET.UNDO_PAYMENT, { booking_id: bookingId }),

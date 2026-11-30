@@ -26,7 +26,7 @@ import {
   leftOpen, dayText,
 } from '../../utils/carWashApi';
 import { walletService } from '../../utils/axiosInstance';
-import { WALLET_METHOD, paidFromWallet } from '../../utils/wallet';
+import { WALLET_METHOD, REST_METHODS, paidFromWallet, partWallet, walletPart, walletPaymentText } from '../../utils/wallet';
 
 /**
  * The table shows this many orders per page (all orders are loaded; paging is
@@ -142,7 +142,7 @@ const buildReceiptMessage = (order, receiptUrl) => {
     order.tokens?.length ? `Token: *${order.tokens.join(' · ')}*` : null,
     `Car: ${order.vehicle || '—'}${order.numberPlate ? ` (${order.numberPlate})` : ''}`,
     `Services: ${[serviceLabel(order), ...(order.extras || [])].join(', ')}`,
-    `Total: ${formatQar(order.total)} (${paidFromWallet(order) ? 'Paid from your wallet' : order.status === 'paid' ? 'Paid' : 'Unpaid'})`,
+    `Total: ${formatQar(order.total)} (${partWallet(order) ? `Paid: ${walletPaymentText(order)}` : paidFromWallet(order) ? 'Paid from your wallet' : order.status === 'paid' ? 'Paid' : 'Unpaid'})`,
     '',
     `Your receipt (PDF): ${receiptUrl}`,
   ];
@@ -491,6 +491,71 @@ function EditableOrderTotal({ order, busy, onSave }) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Pay from the wallet: all of the bill, or part of it with the rest by Cash /
+// Card (client, 30 Nov 2026: a 300 bill with a 200 advance in the wallet).
+// Mounted with a key per order and balance, so the amount starts fresh.
+// ─────────────────────────────────────────────────────────────
+function WalletPay({ order, balance, busy, onPay }) {
+  const total = Number(order.total) || 0;
+  const max = Math.round(Math.min(balance, total) * 100) / 100;
+  const [amount, setAmount] = useState(String(max));
+  const [rest, setRest] = useState(REST_METHODS[0]);
+  const text = amount.trim();
+  const value = Number(text);
+  const valid = /^\d+(\.\d{1,2})?$/.test(text) && value > 0 && value <= max;
+  const restAmount = valid ? Math.round((total - value) * 100) / 100 : 0;
+  const split = valid && restAmount > 0;
+  const inputId = `wallet-amount-${order.originalId}`;
+  return (
+    <div className="border border-[var(--primary)]/40 bg-[var(--primary-light)]/40 p-3 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-[12px] text-gray-700">
+        <span className="flex items-center gap-1 font-semibold"><WalletIcon className="w-3.5 h-3.5" aria-hidden="true" /> Wallet {formatQar(balance)}</span>
+        <span>Bill {formatQar(total)}</span>
+      </div>
+      <div className="flex items-center gap-2 text-[12px] text-gray-700">
+        <label htmlFor={inputId} className="!mb-0 font-medium">From the wallet</label>
+        <input
+          id={inputId}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          inputMode="decimal"
+          aria-invalid={!valid}
+          className="!w-24 !py-1 text-end"
+        />
+        <span className="text-gray-500">QAR (up to {max.toLocaleString('en-US')})</span>
+      </div>
+      {!valid && <p className="text-[11px] text-red-600" role="alert">Type an amount from 0.01 to {max.toLocaleString('en-US')}.</p>}
+      {split && (
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-gray-700" role="radiogroup" aria-label="How the rest is paid">
+          <span>Rest {formatQar(restAmount)} paid by</span>
+          {REST_METHODS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={rest === m}
+              onClick={() => setRest(m)}
+              className={`px-2.5 py-1 text-[12px] font-semibold border ${rest === m ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onPay(order, split ? { amount: value, rest_method: rest } : {})}
+        disabled={busy || !valid}
+        className="w-full py-2.5 text-[13px] font-semibold flex items-center justify-center gap-2 border border-[var(--primary)] text-[var(--primary)] bg-white hover:bg-[var(--primary-light)] transition-colors disabled:opacity-60"
+      >
+        <WalletIcon className="w-4 h-4" aria-hidden="true" />
+        {split ? `Pay ${formatQar(value)} from wallet + ${formatQar(restAmount)} ${rest}` : `Pay ${formatQar(total)} from wallet`}
+      </button>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
 // Order detail drawer
 // ─────────────────────────────────────────────────────────────
 function OrderDrawer({
@@ -727,7 +792,7 @@ function OrderDrawer({
           {isPaid && paidFromWallet(order) ? (
             <>
               <div className="w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 bg-green-50 text-green-700 rounded">
-                <WalletIcon className="w-4 h-4" aria-hidden="true" /> Paid from wallet
+                <WalletIcon className="w-4 h-4" aria-hidden="true" /> {partWallet(order) ? `Paid: ${walletPaymentText(order)}` : 'Paid from wallet'}
                 {wallet ? <span className="font-normal text-green-800">· balance left {formatQar(wallet.balance)}</span> : null}
               </div>
               <button
@@ -736,7 +801,9 @@ function OrderDrawer({
                 disabled={busy}
                 className="text-[12px] text-gray-500 hover:text-gray-800 underline disabled:opacity-50"
               >
-                Undo wallet payment (money goes back to the wallet)
+                {partWallet(order)
+                  ? `Undo payment (${formatQar(walletPart(order))} goes back to the wallet, the order becomes unpaid)`
+                  : 'Undo wallet payment (money goes back to the wallet)'}
               </button>
             </>
           ) : isPaid ? (
@@ -762,21 +829,14 @@ function OrderDrawer({
               >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <CheckCircle className="w-4 h-4" aria-hidden="true" />} Mark as Paid
               </button>
-              {wallet && Number(wallet.balance) > 0 && (
-                Number(wallet.balance) >= Number(order.total) && Number(order.total) > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => onPayWallet(order)}
-                    disabled={busy}
-                    className="w-full py-3 text-[13px] font-semibold flex items-center justify-center gap-2 border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary-light)] transition-colors disabled:opacity-60"
-                  >
-                    <WalletIcon className="w-4 h-4" aria-hidden="true" /> Pay from wallet · balance {formatQar(wallet.balance)}
-                  </button>
-                ) : (
-                  <p className="text-[12px] text-gray-500 text-center">
-                    Wallet balance {formatQar(wallet.balance)} is less than the total. Add balance in Customer Data to pay from the wallet.
-                  </p>
-                )
+              {wallet && Number(wallet.balance) > 0 && Number(order.total) > 0 && (
+                <WalletPay
+                  key={`${order.originalId}|${wallet.balance}|${order.total}`}
+                  order={order}
+                  balance={Number(wallet.balance)}
+                  busy={busy}
+                  onPay={onPayWallet}
+                />
               )}
             </>
           )}
@@ -1082,9 +1142,16 @@ export default function OrdersPage() {
     let walletError = '';
     if (byWallet && created) {
       try {
-        const res = await walletService.payOrder(created.originalId);
-        created = { ...created, status: 'paid', paymentMethod: WALLET_METHOD, hasPaymentStatus: true };
-        walletNote = ` and paid from the wallet · balance left ${formatQar(res.data?.data?.wallet?.balance)}`;
+        // Wallet short of the total: the balance from the wallet, the rest by Cash / Card
+        const split = values.walletAmount !== undefined ? { amount: values.walletAmount, rest_method: values.walletRest } : {};
+        const res = await walletService.payOrder(created.originalId, split);
+        const paid = res.data?.data || {};
+        created = paid.rest > 0
+          ? { ...created, status: 'paid', paymentMethod: paid.rest_method, walletPaid: paid.paid, hasPaymentStatus: true }
+          : { ...created, status: 'paid', paymentMethod: WALLET_METHOD, walletPaid: paid.paid, hasPaymentStatus: true };
+        walletNote = paid.rest > 0
+          ? ` and paid: ${formatQar(paid.paid)} from the wallet + ${formatQar(paid.rest)} ${paid.rest_method} · balance left ${formatQar(paid.wallet?.balance)}`
+          : ` and paid from the wallet · balance left ${formatQar(paid.wallet?.balance)}`;
       } catch (error) {
         walletError = error.message || 'server error';
       }
@@ -1202,15 +1269,23 @@ export default function OrdersPage() {
     }
   }, [busyIds, setBusy]);
 
-  // Pay the whole order from the customer's wallet (the server takes the balance and marks it paid together)
-  const payWithWallet = useCallback(async (order) => {
+  // Pay from the customer's wallet: the whole order, or { amount, rest_method } with the
+  // rest by Cash / Card (the server takes the balance and marks it paid together)
+  const payWithWallet = useCallback(async (order, split = {}) => {
     if (busyIds.has(order.id)) return;
     setBusy(order.id, true);
     try {
-      const res = await walletService.payOrder(order.originalId);
+      const res = await walletService.payOrder(order.originalId, split);
       const left = res.data?.data?.wallet?.balance;
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: 'paid', paymentMethod: WALLET_METHOD, paymentType: '', hasPaymentStatus: true } : o)));
-      setToast({ message: `#${order.id} paid from the wallet${left !== undefined ? ` · balance left ${formatQar(left)}` : ''}`, type: 'success' });
+      const rest = res.data?.data?.rest;
+      const paidNow = res.data?.data || {};
+      setOrders((prev) => prev.map((o) => (o.id === order.id
+        ? (rest > 0
+          ? { ...o, status: 'paid', paymentMethod: paidNow.rest_method, paymentType: '', walletPaid: paidNow.paid, hasPaymentStatus: true }
+          : { ...o, status: 'paid', paymentMethod: WALLET_METHOD, paymentType: '', walletPaid: paidNow.paid, hasPaymentStatus: true })
+        : o)));
+      const how = rest > 0 ? `paid: ${formatQar(res.data.data.paid)} from the wallet + ${formatQar(rest)} ${res.data.data.rest_method}` : 'paid from the wallet';
+      setToast({ message: `#${order.id} ${how}${left !== undefined ? ` · balance left ${formatQar(left)}` : ''}`, type: 'success' });
     } catch (error) {
       setToast({ message: `Could not pay #${order.id} from the wallet: ${error.message || 'server error'}`, type: 'error' });
     } finally {
@@ -1224,8 +1299,8 @@ export default function OrdersPage() {
     try {
       const res = await walletService.undoPayment(order.originalId);
       const returned = res.data?.data?.returned;
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: 'unpaid', paymentMethod: '', paidAt: undefined } : o)));
-      setToast({ message: `#${order.id} is unpaid again · ${formatQar(returned ?? order.total)} returned to the wallet`, type: 'success' });
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: 'unpaid', paymentMethod: '', walletPaid: 0, paidAt: undefined } : o)));
+      setToast({ message: `#${order.id} is unpaid again · ${formatQar(returned ?? walletPart(order))} returned to the wallet`, type: 'success' });
     } catch (error) {
       setToast({ message: `Could not undo the wallet payment of #${order.id}: ${error.message || 'server error'}`, type: 'error' });
     } finally {
@@ -1660,8 +1735,8 @@ export default function OrdersPage() {
                           <td className="px-3.5 py-3 text-sm text-gray-700 whitespace-nowrap">{discountLabel(o)}</td>
                           <td className="px-3.5 py-3" onClick={(e) => e.stopPropagation()}>
                             {paidFromWallet(o) ? (
-                              <span className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--primary)]" title="Paid from the customer's wallet. Undo it in the order details.">
-                                <WalletIcon className="w-3.5 h-3.5" aria-hidden="true" /> Wallet
+                              <span className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--primary)]" title={partWallet(o) ? `${walletPaymentText(o)}. Undo it in the order details.` : "Paid from the customer's wallet. Undo it in the order details."}>
+                                <WalletIcon className="w-3.5 h-3.5" aria-hidden="true" /> {partWallet(o) ? `Wallet + ${o.paymentMethod}` : 'Wallet'}
                               </span>
                             ) : (
                             <select

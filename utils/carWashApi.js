@@ -157,6 +157,8 @@ export function mapBookingToOrder(b) {
     discount: b.discount || '',
     couponSerial: b.coupon_serial || '',
     paymentMethod: b.payment_method || '',
+    // QAR paid from the customer's wallet (all of it, or part with the rest by paymentMethod)
+    walletPaid: num(b.wallet_paid),
     paymentType: b.payment_type || b.payment_channel || '',
     status: paidFrom === 'paid' ? 'paid' : 'unpaid',
     hasPaymentStatus: paymentStatus !== '',

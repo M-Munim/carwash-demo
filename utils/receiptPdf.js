@@ -16,6 +16,8 @@ const isLatin = (text) => /^[\u0000-ɏ–—·]*$/.test(String(text ?? ''));
 const latin = (text) => String(text ?? '').replace(/[^\u0000-ɏ–—·]/g, '?');
 
 /** The receipt as a PDF Blob. */
+import { partWallet, walletPaymentText } from './wallet';
+
 export async function buildReceiptPdf(order, { walletBalance } = {}) {
   const [{ jsPDF }, tableModule] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   // The function sits on .default in a bundler, or one level deeper via CommonJS interop.
@@ -97,7 +99,9 @@ export async function buildReceiptPdf(order, { walletBalance } = {}) {
       ? [[coupon ? `Coupon ${latin(order.couponSerial)} (${COUPON_RATE * 100}% off)` : latin(order.discount), saved > 0 ? `- ${qar(saved)}` : '—']]
       : []),
     ['Total', qar(order.total)],
-    ['Payment', [order.paymentMethod, order.paymentType, order.status === 'paid' ? 'Paid' : 'Unpaid'].filter(Boolean).map(latin).join(' · ')],
+    ['Payment', partWallet(order)
+      ? `${latin(walletPaymentText(order))} · Paid`
+      : [order.paymentMethod, order.paymentType, order.status === 'paid' ? 'Paid' : 'Unpaid'].filter(Boolean).map(latin).join(' · ')],
     // Paid from the wallet: what is left in it
     ...(walletBalance !== undefined && walletBalance !== null ? [['Wallet balance left', qar(walletBalance)]] : []),
   ];

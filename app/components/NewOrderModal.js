@@ -8,7 +8,7 @@ import {
   vehiclesForServices, servicesPrice, priceFor, applyDiscount, couponApplies,
 } from '../../utils/priceList';
 import { walletService } from '../../utils/axiosInstance';
-import { WALLET_METHOD, formatQar } from '../../utils/wallet';
+import { WALLET_METHOD, REST_METHODS, formatQar } from '../../utils/wallet';
 
 /**
  * Manual order entry — the person running the car wash center enters each
@@ -44,6 +44,7 @@ const EMPTY_FORM = {
   discount: '',
   couponSerial: '',
   paymentMethod: '',
+  walletRest: REST_METHODS[0], // how the rest is paid when the wallet doesn't cover the total
   paymentType: '',
   paymentStatus: 'unpaid',
   notes: '',
@@ -108,6 +109,9 @@ export default function NewOrderModal({ onClose, onSubmit }) {
   const calculatedTotal = applyDiscount(subtotal, form.discount, form.couponSerial);
   const totalValue = priceTouched ? form.total : (calculatedTotal > 0 ? String(calculatedTotal) : '');
   const hasStartingPrice = form.extras.some((name) => EXTRAS.find((e) => e.name === name)?.from);
+  // Wallet short of the total: the balance from the wallet, the rest by Cash / Card
+  const walletShort = byWallet && walletBalance > 0 && Number(totalValue) > walletBalance;
+  const walletRestAmount = walletShort ? Math.round((Number(totalValue) - walletBalance) * 100) / 100 : 0;
 
   const clearError = (...names) => {
     if (names.some((n) => errors[n])) {
@@ -172,7 +176,8 @@ export default function NewOrderModal({ onClose, onSubmit }) {
     if (values.paymentMethod === WALLET_METHOD) {
       if (!wallet) next.paymentMethod = 'This phone number has no wallet';
       else if (!(Number(totalValue) > 0)) next.paymentMethod = 'The total must be more than 0 to pay from the wallet';
-      else if (Number(totalValue) > walletBalance) next.paymentMethod = `The wallet has ${formatQar(walletBalance)}, less than the total. Add balance in Customer Data first.`;
+      else if (!(walletBalance > 0)) next.paymentMethod = 'The wallet is empty. Add balance in Customer Data first.';
+      else if (Number(totalValue) > walletBalance && !REST_METHODS.includes(values.walletRest)) next.paymentMethod = 'Choose how the rest is paid';
     }
     return next;
   };
@@ -199,6 +204,8 @@ export default function NewOrderModal({ onClose, onSubmit }) {
         time: values.time || now.time,
         subtotal,
         total: Number(totalValue || 0),
+        // Wallet short of the total: only the balance comes from the wallet
+        ...(walletShort ? { walletAmount: walletBalance, walletRest: values.walletRest } : {}),
       });
     } catch (err) {
       console.error('Create car wash order error', err);
@@ -394,8 +401,25 @@ export default function NewOrderModal({ onClose, onSubmit }) {
               {!errors.paymentMethod && wallet && walletBalance > 0 && !byWallet && (
                 <p className="mt-1 text-[11px] text-gray-500">This customer has {formatQar(walletBalance)} in their wallet.</p>
               )}
-              {!errors.paymentMethod && byWallet && (
+              {!errors.paymentMethod && byWallet && !walletShort && (
                 <p className="mt-1 text-[11px] text-gray-500">The total is taken from the wallet when the order is saved.</p>
+              )}
+              {!errors.paymentMethod && walletShort && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-gray-700" role="radiogroup" aria-label="How the rest is paid">
+                  <span>{formatQar(walletBalance)} from the wallet, the rest {formatQar(walletRestAmount)} by</span>
+                  {REST_METHODS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={form.walletRest === m}
+                      onClick={() => setForm((prev) => ({ ...prev, walletRest: m }))}
+                      className={`px-2.5 py-1 text-[12px] font-semibold border ${form.walletRest === m ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
             <div>

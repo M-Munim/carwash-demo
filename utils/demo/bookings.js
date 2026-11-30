@@ -200,6 +200,9 @@ seeder(10, (d) => {
 });
 
 // ── routes ──────────────────────────────────────────────────
+
+/** A booking with wallet_paid: the QAR paid from a wallet (all, or part with the rest by Cash / Card). */
+const withWalletPaid = (db, b) => ({ ...formatBooking(b), wallet_paid: walletPaidFor(db, b.id).paid });
 const live = (d) => d.bookings.filter((b) => !b.is_deleted);
 
 route('POST', '/api/v1/booking/all-bookings', ({ db, body }) => {
@@ -216,7 +219,7 @@ route('POST', '/api/v1/booking/all-bookings', ({ db, body }) => {
   return {
     success: true,
     message: 'Bookings fetched successfully',
-    data: { status, total_records: p.total, page: p.page, per_page: p.limit, total_pages: p.total_pages, results: p.results.map(formatBooking) },
+    data: { status, total_records: p.total, page: p.page, per_page: p.limit, total_pages: p.total_pages, results: p.results.map((b) => withWalletPaid(db, b)) },
   };
 });
 
@@ -228,7 +231,7 @@ route('GET', '/api/v1/booking/recent', ({ db }) => ({
 route('GET', '/api/v1/booking/one-booking-details/:id', ({ db, params }) => {
   const b = live(db).find((x) => String(x.id) === params.id);
   if (!b) throw httpError(404, 'Booking not found');
-  return { success: true, data: formatBooking(b) };
+  return { success: true, data: withWalletPaid(db, b) };
 });
 
 route('POST', '/api/v1/booking/booking', ({ db, body, user }) => {
@@ -279,7 +282,7 @@ route('PUT', '/api/v1/booking/update-booking/:id', ({ db, params, body, user }) 
   if (walletPaid > 0) {
     const lower = (v) => String(v ?? '').trim().toLowerCase();
     const unpays = (sent.payment_status !== undefined && lower(sent.payment_status) !== 'paid')
-      || (sent.payment_method !== undefined && sent.payment_method !== 'Wallet')
+      || (sent.payment_method !== undefined && (sent.payment_method || '') !== (b.payment_method || ''))
       || (sent.price !== undefined && Number(sent.price) !== Number(b.price));
     if (unpays) {
       throw httpError(409, `This order is paid from the wallet (QAR ${walletPaid}). Undo the wallet payment first.`, { code: 'wallet_paid' });

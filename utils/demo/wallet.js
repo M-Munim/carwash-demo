@@ -145,6 +145,8 @@ route('POST', '/api/v1/wallet/refund', ({ db, body = {}, user }) => {
 
 // ── paying orders from the wallet (phase 2) ─────────────────
 const WALLET_METHOD = 'Wallet';
+/** How the rest of a part-wallet order is paid (as on the backend). */
+const ORDER_PAY_METHODS = ['Cash', 'Card'];
 const isPaid = (b) => String(b.payment_status || b.status || '').toLowerCase() === 'paid';
 
 /** Net wallet payment of an order (payments minus reversals) and the wallet it came from. */
@@ -187,16 +189,40 @@ route('POST', '/api/v1/wallet/pay', ({ db, body = {}, user }) => {
   if (!(total > 0)) throw bad(`Order #${booking.booking_number} has no amount to pay`);
   const phone = normalizePhone(booking.contact_number);
   if (!phone) throw bad('This order has no customer phone number, so it has no wallet');
+  // Optional: only part from the wallet, the rest by rest_method (client, 30 Nov 2026)
+  const amountText = String(body.amount ?? '').trim();
+  if (amountText && (!/^\d+(\.\d{1,2})?$/.test(amountText) || !(Number(amountText) > 0))) {
+    throw bad('amount must be a number more than 0, with at most 2 decimals');
+  }
+  const fromWallet = amountText ? round2(Number(amountText)) : total;
+  if (fromWallet > total) throw bad(`The amount from the wallet (QAR ${fromWallet}) is more than the order total QAR ${total}`);
+  const split = fromWallet < total;
+  const restMethod = body.rest_method;
+  if (split && !ORDER_PAY_METHODS.includes(restMethod)) {
+    throw bad(`Say how the rest (QAR ${round2(total - fromWallet)}) is paid: rest_method must be one of ${ORDER_PAY_METHODS.join(', ')}`);
+  }
   const wallet = db.wallets.find((w) => w.phone === phone);
   if (!wallet) throw httpError(404, 'This customer has no wallet. Add balance first.');
-  if (Number(wallet.balance) < total) {
-    throw bad(`The wallet has QAR ${round2(wallet.balance)}, less than the order total QAR ${total}. Add balance first.`);
+  if (Number(wallet.balance) < fromWallet) {
+    throw bad(split
+      ? `The wallet has QAR ${round2(wallet.balance)}, less than QAR ${fromWallet}.`
+      : `The wallet has QAR ${round2(wallet.balance)}, less than the order total QAR ${total}. Pay part from the wallet and the rest by Cash or Card, or add balance first.`);
   }
-  addTransaction(db, wallet, { type: 'payment', amount: -total, booking_id: booking.id, note: `Order #${booking.booking_number}` }, user?.username || null);
+  const rest = round2(total - fromWallet);
+  addTransaction(db, wallet, {
+    type: 'payment',
+    amount: -fromWallet,
+    booking_id: booking.id,
+    note: split ? `Order #${booking.booking_number} (part: QAR ${rest} paid by ${restMethod})` : `Order #${booking.booking_number}`,
+  }, user?.username || null);
   booking.payment_status = 'paid';
-  booking.payment_method = WALLET_METHOD;
+  booking.payment_method = split ? restMethod : WALLET_METHOD;
   booking.updated_at = nowIso();
-  return { success: true, message: 'Paid from the wallet', data: { wallet: formatWallet(wallet), paid: total, booking_number: booking.booking_number } };
+  return {
+    success: true,
+    message: split ? `QAR ${fromWallet} paid from the wallet, QAR ${rest} by ${restMethod}` : 'Paid from the wallet',
+    data: { wallet: formatWallet(wallet), paid: fromWallet, rest, rest_method: split ? restMethod : null, booking_number: booking.booking_number },
+  };
 });
 
 route('POST', '/api/v1/wallet/undo-payment', ({ db, body = {}, user }) => {

@@ -12,8 +12,12 @@
 // its own channel (Cash / Card / Fawran = Online). An order paid from the
 // wallet is a sale but not new money, so it is shown on its own and left out
 // of the money collected. A wallet refund is money out (Total Refund).
+//
+// Part-wallet orders (30 Nov 2026): e.g. a 300 bill paid 200 from the wallet
+// and 100 Cash. The 200 counts under Paid from wallet, the 100 under Cash.
 
 import { OTHER_SERVICES_TITLE } from './priceList';
+import { walletPart } from './wallet';
 
 export const CHANNELS = [
   { key: 'cash', label: 'Cash' },
@@ -103,13 +107,22 @@ export function buildDayReport(orders, from, to, walletTransactions = []) {
 
   const byChannel = Object.fromEntries(CHANNELS.map((c) => [c.key, { count: 0, amount: 0 }]));
   paid.forEach((o) => {
-    const c = byChannel[channelOf(o)];
-    c.count += 1;
-    c.amount = round2(c.amount + (Number(o.total) || 0));
+    // the wallet part (all of a Wallet order, or part of a split one) and the rest
+    const fromWallet = walletPart(o);
+    const rest = round2((Number(o.total) || 0) - fromWallet);
+    if (fromWallet > 0) {
+      byChannel.wallet.count += 1;
+      byChannel.wallet.amount = round2(byChannel.wallet.amount + fromWallet);
+    }
+    if (rest > 0 || fromWallet === 0) {
+      const c = byChannel[channelOf(o)];
+      c.count += 1;
+      c.amount = round2(c.amount + rest);
+    }
   });
-  // Money in: paid orders (not the wallet-paid ones) + wallet top-ups − wallet refunds
+  // Money in: what paid orders brought in (not their wallet part) + wallet top-ups − wallet refunds
   const wallet = walletDay(walletTransactions, from, to);
-  const ordersMoney = round2(paid.filter((o) => channelOf(o) !== 'wallet').reduce((sum, o) => sum + (Number(o.total) || 0), 0));
+  const ordersMoney = round2(paid.reduce((sum, o) => sum + (Number(o.total) || 0) - walletPart(o), 0));
   const collected = round2(ordersMoney + wallet.topups.total - wallet.refunds.total);
 
   const credit = unpaid.filter((o) => CREDIT_TYPES.includes(o.paymentType));
@@ -172,7 +185,9 @@ export function paymentModeOf(order) {
   if (order.status !== 'paid') {
     return CREDIT_TYPES.includes(order.paymentType) ? `Unpaid (${order.paymentType})` : 'Unpaid';
   }
-  return { cash: 'Cash', card: 'Card', online: 'Online', unspecified: 'Paid', wallet: 'Wallet' }[channelOf(order)];
+  const mode = { cash: 'Cash', card: 'Card', online: 'Online', unspecified: 'Paid', wallet: 'Wallet' }[channelOf(order)];
+  // part from the wallet, the rest Cash / Card / Online
+  return mode !== 'Wallet' && walletPart(order) > 0 ? `Wallet + ${mode}` : mode;
 }
 
 /**
