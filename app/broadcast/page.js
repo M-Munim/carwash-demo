@@ -53,6 +53,7 @@ export default function BroadcastPage() {
   const [formKey, setFormKey] = useState(0); // a new key empties the form
   const [pendingDelete, setPendingDelete] = useState(null);
   const [pendingSend, setPendingSend] = useState(null);
+  const [pendingStop, setPendingStop] = useState(null);
   const [sendingId, setSendingId] = useState(null);
   const [toast, setToast] = useState(null);
 
@@ -136,6 +137,20 @@ export default function BroadcastPage() {
   const startEdit = (broadcast) => {
     setEditing(broadcast);
     setTab('new');
+  };
+
+  // Stop a broadcast that is sending: customers not messaged yet don't get it
+  const confirmStop = async () => {
+    const broadcast = pendingStop;
+    if (!broadcast) return;
+    try {
+      await broadcastService.stop(broadcast.id);
+      setToast({ message: `"${broadcast.title}" stopped. No more messages will go out.`, type: 'success' });
+      await loadAll();
+    } catch (error) {
+      console.error('Stop broadcast error:', error);
+      setToast({ message: error.message || 'Could not stop the broadcast.', type: 'error' });
+    }
   };
 
   const confirmDelete = async () => {
@@ -314,7 +329,7 @@ export default function BroadcastPage() {
               />
             )}
 
-            {tab === 'history' && <BroadcastHistory broadcasts={broadcasts} loading={loading} sendingEnabled={!!settings?.sending_enabled} />}
+            {tab === 'history' && <BroadcastHistory broadcasts={broadcasts} loading={loading} sendingEnabled={!!settings?.sending_enabled} onStop={setPendingStop} />}
 
             {tab === 'optouts' && <OptOutList onToast={(message, type) => setToast({ message, type })} />}
 
@@ -357,6 +372,16 @@ export default function BroadcastPage() {
         title="Send this broadcast now?"
         message={`"${pendingSend?.title}" goes to about ${pendingSend?.recipient_count ?? 0} customers on WhatsApp right away. This can't be undone.`}
         confirmText="Send now"
+      />
+
+      <ConfirmationDialog
+        isOpen={!!pendingStop}
+        onClose={() => setPendingStop(null)}
+        onConfirm={confirmStop}
+        type="warning"
+        title="Stop this broadcast?"
+        message={`"${pendingStop?.title}" stops now. Customers who already got it keep it; the rest (${Math.max(0, (Number(pendingStop?.recipient_count) || 0) - (Number(pendingStop?.sent_count) || 0) - (Number(pendingStop?.failed_count) || 0))} customers) won't get it. This can't be undone.`}
+        confirmText="Stop sending"
       />
 
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}

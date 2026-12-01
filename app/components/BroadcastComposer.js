@@ -171,8 +171,8 @@ export default function BroadcastComposer({ editing, templates = [], sendingEnab
             values={values}
             onChange={setValues}
             idPrefix="bc-price"
-            title="Prices in this message"
-            hint="Type this broadcast's prices. Changing them needs no new approval from Meta."
+            title="Prices and dates in this message"
+            hint="Type this broadcast's prices and dates. Changing them needs no new approval from Meta."
             required
           />
         )}

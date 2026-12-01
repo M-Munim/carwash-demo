@@ -43,7 +43,7 @@ export default function WhatsAppPreview({ body, footer, sampleName, values, butt
         <p className="mt-1 text-[11px] text-gray-500">&quot;{name}&quot; is an example. Each customer sees their own name.</p>
       )}
       {hasPrices && (
-        <p className="mt-1 text-[11px] text-gray-500">The prices are typed for each broadcast, so they can change without a new Meta approval.</p>
+        <p className="mt-1 text-[11px] text-gray-500">The prices and dates are typed for each broadcast, so they can change without a new Meta approval.</p>
       )}
     </div>
   );

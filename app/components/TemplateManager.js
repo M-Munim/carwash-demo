@@ -65,6 +65,7 @@ function TemplateForm({ editing, onSaved, onCancel }) {
     box?.focus();
   };
   const priceTag = nextPriceTag(body);
+  const dateTag = nextPriceTag(body, 'date');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -72,7 +73,7 @@ function TemplateForm({ editing, onSaved, onCancel }) {
     const problem = !TEMPLATE_NAME.test(name.trim())
       ? 'Give the template a name: lowercase letters, numbers and _ only (e.g. eid_offer_2026).'
       : templateTextProblem(body, footer)
-        || valuesProblem(body, sampleValues, 'an example price (for Meta\'s review)')
+        || valuesProblem(body, sampleValues, 'an example price (for Meta\'s review)') // "an example date" for a date
         || buttonProblem(buttonText, buttonUrl);
     setError(problem);
     if (problem) return;
@@ -184,6 +185,15 @@ function TemplateForm({ editing, onSaved, onCancel }) {
               >
                 + Price
               </button>
+              <button
+                type="button"
+                onClick={() => insertTag(dateTag)}
+                disabled={!dateTag}
+                title="A date the team fills in for each broadcast, so an offer's dates can change without a new Meta approval"
+                className="px-2 py-1 text-xs font-medium text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 transition-colors disabled:opacity-50"
+              >
+                + Date
+              </button>
             </div>
           </div>
           <textarea
@@ -197,7 +207,7 @@ function TemplateForm({ editing, onSaved, onCancel }) {
             placeholder={`Hi ${NAME_TAG}, Eid Mubarak! Enjoy 20% off any wash this week at WashDesk.`}
           />
           <div className="mt-1 flex justify-between gap-3 text-[11px] text-gray-500">
-            <span>Use *stars* for bold. <b>+ Price</b> adds a blank you fill in for each broadcast, so prices can change without a new approval. Blanks can&apos;t be the first or last word.</span>
+            <span>Use *stars* for bold. <b>+ Price</b> and <b>+ Date</b> add blanks you fill in for each broadcast, so prices and dates can change without a new approval. Blanks can&apos;t be the first or last word.</span>
             <span className="tabular-nums shrink-0">{body.length} / {MAX_BODY}</span>
           </div>
         </div>
@@ -207,8 +217,8 @@ function TemplateForm({ editing, onSaved, onCancel }) {
           values={sampleValues}
           onChange={setSampleValues}
           idPrefix="tpl-sample"
-          title="Example prices for Meta"
-          hint="Meta only sees these examples when reviewing. Each broadcast types its own prices."
+          title="Examples for Meta"
+          hint="Meta only sees these examples when reviewing. Each broadcast types its own prices and dates."
           required
         />
 
@@ -332,7 +342,7 @@ function TestSend({ template, onClose, onToast }) {
         </button>
       </div>
       <div className="mt-3">
-        <PriceFields body={template.body} values={values} onChange={setValues} idPrefix="tpl-test" title="Prices for this test" required />
+        <PriceFields body={template.body} values={values} onChange={setValues} idPrefix="tpl-test" title="Prices and dates for this test" required />
       </div>
       <fieldset disabled={sending} className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-end">
         <div className="flex-1">

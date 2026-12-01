@@ -110,6 +110,7 @@ export const API_PATHS = {
         SETTINGS_CHECK: "/api/v1/broadcast/settings/check",
         AUDIENCE_PREVIEW: "/api/v1/broadcast/audience-preview",
         SEND: (id) => `/api/v1/broadcast/send/${id}`,
+        STOP: (id) => `/api/v1/broadcast/stop/${id}`,
         RECIPIENTS: (id) => `/api/v1/broadcast/recipients/${id}`,
         GET_ALL: "/api/v1/broadcast/all",
         ADD: "/api/v1/broadcast/add",

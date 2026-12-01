@@ -1,11 +1,11 @@
 'use client';
 
-import { priceKeys, priceLabel, MAX_VALUE } from '../../utils/broadcastText';
+import { priceKeys, priceLabel, maxValueFor, isDateKey } from '../../utils/broadcastText';
 
 /**
- * One input per price blank in `body` ({{price_1}} …). Controlled:
- * `values` = { price_1: '100' }, `onChange(nextValues)`. Renders nothing when
- * the message has no price blanks.
+ * One input per price / date blank in `body` ({{price_1}}, {{date_1}} …). Controlled:
+ * `values` = { price_1: '100', date_1: '5 – 7 December' }, `onChange(nextValues)`.
+ * Renders nothing when the message has no blanks.
  */
 export default function PriceFields({ body, values = {}, onChange, idPrefix, title, hint, required = false }) {
   const keys = priceKeys(body);
@@ -25,10 +25,10 @@ export default function PriceFields({ body, values = {}, onChange, idPrefix, tit
               id={`${idPrefix}-${key}`}
               dir="auto"
               autoComplete="off"
-              maxLength={MAX_VALUE}
+              maxLength={maxValueFor(key)}
               value={values[key] ?? ''}
               onChange={(e) => onChange({ ...values, [key]: e.target.value })}
-              placeholder="e.g. 100"
+              placeholder={isDateKey(key) ? 'e.g. 5 – 7 December' : 'e.g. 100'}
               aria-required={required || undefined}
             />
           </div>

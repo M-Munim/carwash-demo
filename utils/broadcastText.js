@@ -43,34 +43,43 @@ export const TEMPLATE_STATUS = {
   disabled: { label: 'Disabled by Meta', pill: 'bg-red-100 text-red-700' },
 };
 
-// ---- price blanks: {{price_1}} … {{price_9}} ----
-// Meta approves the wording once; each broadcast types its own prices, so a
-// price change needs no new approval. Same rules as the server.
-export const PRICE_TAG = /^\{\{price_([1-9])\}\}$/;
+// ---- blanks: prices {{price_1}} … {{price_9}} and dates {{date_1}} … {{date_9}} ----
+// Meta approves the wording once; each broadcast types its own prices and
+// dates, so changing them needs no new approval (dates: client, 1 Dec 2026).
+// Same rules as the server.
+export const BLANK_TAG = /^\{\{(price|date)_([1-9])\}\}$/;
+export const PRICE_TAG = BLANK_TAG; // name kept from when only prices existed
 export const MAX_PRICES = 9;
 export const MAX_VALUE = 30;
+export const MAX_DATE_VALUE = 40;
 const ANY_TAG = /\{\{[^}]*\}\}/g;
 
-/** The price blanks in the message, in order: ['price_1', 'price_2']. */
+export const isDateKey = (key) => String(key).startsWith('date_');
+/** The longest value a blank takes. */
+export const maxValueFor = (key) => (isDateKey(key) ? MAX_DATE_VALUE : MAX_VALUE);
+
+/** The price and date blanks in the message, in order: ['price_1', 'date_1']. */
 export const priceKeys = (body) =>
-  (String(body || '').match(ANY_TAG) || []).filter((t) => PRICE_TAG.test(t)).map((t) => t.slice(2, -2));
+  (String(body || '').match(ANY_TAG) || []).filter((t) => BLANK_TAG.test(t)).map((t) => t.slice(2, -2));
+export const blankKeys = priceKeys;
 
-/** "price_2" → "Price 2" */
-export const priceLabel = (key) => `Price ${String(key).replace('price_', '')}`;
+/** "price_2" → "Price 2", "date_1" → "Date 1" */
+export const priceLabel = (key) => (isDateKey(key) ? `Date ${String(key).replace('date_', '')}` : `Price ${String(key).replace('price_', '')}`);
 
-/** The next free blank, e.g. {{price_3}}, or '' when all 9 are used. */
-export function nextPriceTag(body) {
+/** The next free blank of a kind, e.g. {{price_3}} or {{date_1}}, or '' when all 9 are used. */
+export function nextPriceTag(body, kind = 'price') {
   const used = new Set(priceKeys(body));
-  for (let n = 1; n <= MAX_PRICES; n += 1) if (!used.has(`price_${n}`)) return `{{price_${n}}}`;
+  for (let n = 1; n <= MAX_PRICES; n += 1) if (!used.has(`${kind}_${n}`)) return `{{${kind}_${n}}}`;
   return '';
 }
 
-/** The first price blank without a value, as a message, or ''. */
+/** The first blank without a value, as a message, or ''. ("the price" is said as "the date" for a date.) */
 export function valuesProblem(body, values, what = 'the price') {
   for (const key of priceKeys(body)) {
     const v = String(values?.[key] ?? '').trim();
-    if (!v) return `Type ${what} for ${priceLabel(key)}.`;
-    if (v.length > MAX_VALUE) return `${priceLabel(key)} must be ${MAX_VALUE} characters or less.`;
+    const said = isDateKey(key) ? what.replace(/\bprices?\b/g, 'date') : what;
+    if (!v) return `Type ${said} for ${priceLabel(key)}.`;
+    if (v.length > maxValueFor(key)) return `${priceLabel(key)} must be ${maxValueFor(key)} characters or less.`;
   }
   return '';
 }
@@ -79,11 +88,11 @@ export function valuesProblem(body, values, what = 'the price') {
 export const valuesFor = (body, values) =>
   Object.fromEntries(priceKeys(body).map((k) => [k, String(values?.[k] ?? '').trim()]));
 
-/** The message with the name and prices filled in; an empty price shows as [Price 1]. */
+/** The message with the name, prices and dates filled in; an empty one shows as [Price 1] / [Date 1]. */
 export function fillBlanks(body, { name, values } = {}) {
   return String(body || '').replace(ANY_TAG, (tag) => {
     if (tag === NAME_TAG) return name ?? tag;
-    if (!PRICE_TAG.test(tag)) return tag;
+    if (!BLANK_TAG.test(tag)) return tag;
     const key = tag.slice(2, -2);
     return String(values?.[key] ?? '').trim() || `[${priceLabel(key)}]`;
   });
@@ -95,13 +104,13 @@ export function templateTextProblem(body, footer) {
   if (!text) return 'Write the message.';
   if (text.length > MAX_BODY) return `Keep the message under ${MAX_BODY} characters.`;
   const tags = text.match(ANY_TAG) || [];
-  if (tags.some((t) => t !== NAME_TAG && !PRICE_TAG.test(t))) {
-    return 'Only the customer name ({{name}}) and price blanks ({{price_1}} … {{price_9}}) can be filled in. Remove other {{ }} parts.';
+  if (tags.some((t) => t !== NAME_TAG && !BLANK_TAG.test(t))) {
+    return 'Only the customer name ({{name}}), price blanks ({{price_1}} … {{price_9}}) and date blanks ({{date_1}} … {{date_9}}) can be filled in. Remove other {{ }} parts.';
   }
   const repeated = tags.find((t, i) => tags.indexOf(t) !== i);
   if (repeated) return repeated === NAME_TAG ? 'Use the customer name only once.' : `Use ${repeated} only once.`;
   if (/^\{\{[^}]*\}\}/.test(text) || /\{\{[^}]*\}\}$/.test(text)) {
-    return 'Meta does not allow the customer name or a price blank as the very first or last word. Add a word before or after it.';
+    return 'Meta does not allow the customer name, a price or a date blank as the very first or last word. Add a word before or after it.';
   }
   if (/\}\}\s*\{\{/.test(text)) return 'Put some words between two blanks. Meta does not allow them side by side.';
   const foot = String(footer || '').trim();

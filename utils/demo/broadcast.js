@@ -23,10 +23,13 @@ const MAX_FOOTER = 60;
 const MAX_BUTTON_TEXT = 25;
 const MAX_BUTTON_URL = 2000;
 
-// Price blanks {{price_1}} … {{price_9}} (whatsappTemplateService.js): Meta
-// approves the wording once, each broadcast types its own prices.
-const PRICE_TAG = /^\{\{price_([1-9])\}\}$/;
+// Blanks (whatsappTemplateService.js): prices {{price_1}} … {{price_9}} and
+// dates {{date_1}} … {{date_9}}. Meta approves the wording once, each
+// broadcast types its own prices and dates.
+const PRICE_TAG = /^\{\{(price|date)_([1-9])\}\}$/;
 const MAX_VALUE = 30;
+const MAX_DATE_VALUE = 40;
+const isDateKey = (key) => key.startsWith('date_');
 const ANY_TAG = /\{\{[^}]*\}\}/g;
 const bodyTags = (body) => String(body || '').match(ANY_TAG) || [];
 const priceKeys = (body) => bodyTags(body).filter((t) => PRICE_TAG.test(t)).map((t) => t.slice(2, -2));
@@ -37,8 +40,9 @@ function valuesFor(body, raw, what = 'the price') {
   const out = {};
   for (const key of priceKeys(body)) {
     const value = String(given[key] ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-    if (!value) return `Type ${what} for {{${key}}}`;
-    if (value.length > MAX_VALUE) return `{{${key}}} must be ${MAX_VALUE} characters or less`;
+    if (!value) return `Type ${isDateKey(key) ? what.replace(/\bprices?\b/g, 'date') : what} for {{${key}}}`;
+    const max = isDateKey(key) ? MAX_DATE_VALUE : MAX_VALUE;
+    if (value.length > max) return `{{${key}}} must be ${max} characters or less`;
     out[key] = value;
   }
   return out;
@@ -219,12 +223,12 @@ function templateTextProblem({ body, footer, button_text: buttonText, button_url
   if (text.length > MAX_BODY) return `body must be ${MAX_BODY} characters or less`;
   const tags = bodyTags(text);
   if (tags.some((t) => t !== NAME_TAG && !PRICE_TAG.test(t))) {
-    return "body can only use {{name}} for the customer's name and {{price_1}} … {{price_9}} for prices";
+    return "body can only use {{name}} for the customer's name, {{price_1}} … {{price_9}} for prices and {{date_1}} … {{date_9}} for dates";
   }
   const repeated = tags.find((t, i) => tags.indexOf(t) !== i);
   if (repeated) return `use ${repeated} only once in the body`;
   if (/^\{\{[^}]*\}\}/.test(text) || /\{\{[^}]*\}\}$/.test(text)) {
-    return 'Meta does not allow {{name}} or a price blank at the very start or end of the message';
+    return 'Meta does not allow {{name}}, a price or a date blank at the very start or end of the message';
   }
   if (/\}\}\s*\{\{/.test(text)) return 'put some words between two blanks (Meta does not allow them side by side)';
   const foot = String(footer || '').trim();
@@ -335,7 +339,8 @@ function recount(d, b) {
 /** Customers messaged in the last 24 hours, across all broadcasts. */
 function sentLast24h(d) {
   const since = Date.now() - 24 * 60 * 60 * 1000;
-  return new Set(d.broadcast_recipients.filter((r) => r.sent_at && new Date(r.sent_at).getTime() >= since).map((r) => r.phone)).size;
+  // failed ones reached no one, so they don't use up the limit
+  return new Set(d.broadcast_recipients.filter((r) => r.sent_at && new Date(r.sent_at).getTime() >= since && ['sent', 'delivered', 'read'].includes(r.status)).map((r) => r.phone)).size;
 }
 
 function addRecipient(d, broadcastId, c, fields = {}) {
@@ -746,6 +751,22 @@ r('PUT', '/api/v1/broadcast/update/:id', ({ db, params, body }) => {
 
   Object.assign(existing, fields, { updated_at: nowIso() });
   return { success: true, message: 'Broadcast updated', data: clean(existing) };
+});
+
+// Stop sending: customers not messaged yet get "Not sent", the broadcast is Cancelled.
+r('POST', '/api/v1/broadcast/stop/:id', ({ db, params, user }) => {
+  const existing = findBroadcast(db, params.id);
+  if (!existing) throw httpError(404, 'Broadcast not found');
+  if (existing.status !== 'sending') throw conflict('Only a broadcast that is sending can be stopped');
+  const note = `Stopped by ${user?.username || 'staff'}`;
+  recipientsOf(db, existing.id).filter((x) => x.status === 'pending').forEach((x) => {
+    x.status = 'failed';
+    x.error = `Not sent: ${note.toLowerCase()}`;
+    x.updated_at = nowIso();
+  });
+  recount(db, existing);
+  Object.assign(existing, { status: 'cancelled', last_error: note, updated_at: nowIso() });
+  return { success: true, message: 'Broadcast stopped. No more messages will go out.', data: clean(existing) };
 });
 
 r('PUT', '/api/v1/broadcast/delete/:id', ({ db, params }) => {

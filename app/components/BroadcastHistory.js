@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, History, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, History, Loader2, OctagonX } from 'lucide-react';
 import { broadcastService } from '../../utils/axiosInstance';
 import { audienceText, dateText, fillBlanks } from '../../utils/broadcastText';
 
@@ -85,7 +85,8 @@ function Recipients({ broadcast }) {
   );
 }
 
-export default function BroadcastHistory({ broadcasts, loading, sendingEnabled }) {
+/** `onStop(broadcast)`: asks to stop a broadcast that is still sending (the page confirms it). */
+export default function BroadcastHistory({ broadcasts, loading, sendingEnabled, onStop }) {
   const [openId, setOpenId] = useState(null);
   const rows = broadcasts.filter((b) => HISTORY_STATUSES.includes(b.status));
 
@@ -153,7 +154,16 @@ export default function BroadcastHistory({ broadcasts, loading, sendingEnabled }
                       {b.status === 'sending' && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}{b.status}
                     </span>
                     {b.last_error && (
-                      <span className={`block mt-1 text-xs max-w-[220px] ${b.status === 'sending' ? 'text-amber-700' : 'text-red-700'}`}>{b.last_error}</span>
+                      <span className={`block mt-1 text-xs max-w-[220px] ${b.status === 'sending' ? 'text-amber-700' : b.status === 'cancelled' ? 'text-gray-600' : 'text-red-700'}`}>{b.last_error}</span>
+                    )}
+                    {b.status === 'sending' && onStop && (
+                      <button
+                        type="button"
+                        onClick={() => onStop(b)}
+                        className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 border border-red-300 bg-white hover:bg-red-50 transition-colors"
+                      >
+                        <OctagonX className="w-3.5 h-3.5" aria-hidden="true" /> Stop sending
+                      </button>
                     )}
                   </td>
                 </tr>

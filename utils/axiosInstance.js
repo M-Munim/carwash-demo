@@ -290,6 +290,8 @@ export const broadcastService = {
     checkConnection: () => api.post(API_PATHS.BROADCAST.SETTINGS_CHECK),
 
     send: (id) => api.post(API_PATHS.BROADCAST.SEND(id)),
+    /** Stops a broadcast that is sending: no more messages go out (it becomes Cancelled). */
+    stop: (id) => api.post(API_PATHS.BROADCAST.STOP(id)),
 
     getRecipients: (id) => api.get(API_PATHS.BROADCAST.RECIPIENTS(id)),
 };
