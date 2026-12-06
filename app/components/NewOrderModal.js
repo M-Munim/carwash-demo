@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { Loader, X, User, Droplets, Clock, CreditCard, Tag, AlertCircle } from 'lucide-react';
+import { Loader, X, User, Droplets, Clock, CreditCard, Tag, AlertCircle, Plus, Trash2, Car } from 'lucide-react';
 import { useFocusTrap } from '@/app/hooks/useFocusTrap';
 import {
   SERVICE_GROUPS, EXTRAS, OTHER_SERVICES_TITLE, DISCOUNTS, PAYMENT_METHODS, PAYMENT_TYPES, COUPON_RATE,
@@ -19,6 +19,10 @@ import { WALLET_METHOD, REST_METHODS, formatQar } from '../../utils/wallet';
  * The modal only collects and validates. `onSubmit(values)` saves the order
  * (utils/carWashApi.js) and throws on failure — the error is shown here and the
  * form is kept.
+ *
+ * "Add another car": the same customer brings more than one car. Each extra car
+ * has its own services, vehicle, plate and price, and is saved as its own order
+ * (values.moreCars), so every car gets its own booking number, tokens and status.
  */
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -69,6 +73,85 @@ function FieldError({ id, message }) {
 
 const Required = () => <span className="text-red-500" aria-hidden="true"> *</span>;
 
+/** Service checkboxes, grouped like the price list. */
+function ServicePicker({ services, vehicle, onToggle }) {
+  return SERVICE_GROUPS.map((group) => (
+    <div key={group.key} className="mb-2 last:mb-0">
+      <div className="text-[11px] font-semibold text-gray-500 mb-1">{group.title}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {group.services.map((svc) => {
+          const checked = services.includes(svc.name);
+          const price = vehicle ? svc.prices[vehicle] : undefined;
+          const unavailable = vehicle && price === undefined;
+          return (
+            <label
+              key={svc.name}
+              className={`flex items-center gap-2.5 px-3 py-2 mb-0 border text-sm font-normal cursor-pointer transition-colors ${
+                checked ? 'border-[var(--primary)] bg-[var(--primary-light)]' : 'border-gray-200 hover:border-gray-300'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onToggle(svc.name)}
+                className="w-4 h-4 accent-[var(--primary)]"
+              />
+              <span className="flex-1 text-gray-800">{svc.name}</span>
+              <span className="text-xs text-gray-500 whitespace-nowrap">
+                {unavailable
+                  ? `Not for ${vehicle}`
+                  : price !== undefined
+                  ? `QAR ${price.toLocaleString('en-US')}`
+                  : `From QAR ${Math.min(...Object.values(svc.prices)).toLocaleString('en-US')}`}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  ));
+}
+
+/** "Other services" checkboxes. */
+function ExtrasPicker({ extras, onToggle }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {EXTRAS.map((extra) => {
+        const checked = extras.includes(extra.name);
+        return (
+          <label
+            key={extra.name}
+            className={`flex items-center gap-2.5 px-3 py-2 mb-0 border text-sm font-normal cursor-pointer transition-colors ${
+              checked ? 'border-[var(--primary)] bg-[var(--primary-light)]' : 'border-gray-200 hover:border-gray-300'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => onToggle(extra.name)}
+              className="w-4 h-4 accent-[var(--primary)]"
+            />
+            <span className="flex-1 text-gray-800">{extra.name}</span>
+            <span className="text-xs text-gray-500 whitespace-nowrap">
+              {extra.from ? 'From ' : ''}QAR {extra.price}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+let carKey = 0;
+const newCar = () => ({ key: `car-${(carKey += 1)}`, services: [], vehicle: '', numberPlate: '', extras: [], total: '', priceTouched: false });
+const toggleIn = (list, name) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
+/** Price of an extra car: the price list, unless staff typed their own. */
+const carPrice = (car) => (car.priceTouched ? car.total : (() => {
+  const p = priceFor(car.services, car.vehicle, car.extras);
+  return p > 0 ? String(p) : '';
+})());
+const samePlate = (a, b) => a.replace(/\s/g, '').toUpperCase() === b.replace(/\s/g, '').toUpperCase();
+
 export default function NewOrderModal({ onClose, onSubmit }) {
   const modalRef = useFocusTrap(true, onClose);
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, ...nowLocal() }));
@@ -76,6 +159,8 @@ export default function NewOrderModal({ onClose, onSubmit }) {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [moreCars, setMoreCars] = useState([]); // cars 2, 3, … of the same customer
+  const multi = moreCars.length > 0;
 
   // Close on Escape is handled by useFocusTrap; lock page scroll while open.
   useEffect(() => {
@@ -109,8 +194,11 @@ export default function NewOrderModal({ onClose, onSubmit }) {
   const calculatedTotal = applyDiscount(subtotal, form.discount, form.couponSerial);
   const totalValue = priceTouched ? form.total : (calculatedTotal > 0 ? String(calculatedTotal) : '');
   const hasStartingPrice = form.extras.some((name) => EXTRAS.find((e) => e.name === name)?.from);
+  // All cars together (car 1 + the others)
+  const allCarsTotal = Math.round((Number(totalValue || 0) + moreCars.reduce((s, c) => s + (Number(carPrice(c)) || 0), 0)) * 100) / 100;
   // Wallet short of the total: the balance from the wallet, the rest by Cash / Card
-  const walletShort = byWallet && walletBalance > 0 && Number(totalValue) > walletBalance;
+  // (one car only; with more cars the wallet must cover them all)
+  const walletShort = !multi && byWallet && walletBalance > 0 && Number(totalValue) > walletBalance;
   const walletRestAmount = walletShort ? Math.round((Number(totalValue) - walletBalance) * 100) / 100 : 0;
 
   const clearError = (...names) => {
@@ -155,6 +243,24 @@ export default function NewOrderModal({ onClose, onSubmit }) {
     clearError('total');
   };
 
+  // ---- cars 2, 3, … ----
+  const updateCar = (key, fn) => setMoreCars((cars) => cars.map((c) => (c.key === key ? { ...c, ...fn(c) } : c)));
+  const addCar = () => {
+    setMoreCars((cars) => [...cars, newCar()]);
+    setSubmitError('');
+  };
+  const removeCar = (key) => {
+    setMoreCars((cars) => cars.filter((c) => c.key !== key));
+    clearError(`${key}-service`, `${key}-plate`, `${key}-total`);
+  };
+  const toggleCarService = (key, name) => {
+    updateCar(key, (c) => {
+      const services = toggleIn(c.services, name);
+      return { services, vehicle: vehiclesForServices(services).includes(c.vehicle) ? c.vehicle : '' };
+    });
+    clearError(`${key}-service`);
+  };
+
   const resetToCalculatedTotal = () => {
     setPriceTouched(false);
     setForm((prev) => ({ ...prev, total: '' }));
@@ -173,10 +279,23 @@ export default function NewOrderModal({ onClose, onSubmit }) {
     if (totalValue !== '' && (!Number.isFinite(Number(totalValue)) || Number(totalValue) < 0)) {
       next.total = 'Enter a valid total of 0 or more';
     }
+    // Cars 2, 3, …: each needs a service and its own plate
+    const plates = [values.numberPlate].filter(Boolean);
+    moreCars.forEach((car, i) => {
+      const plate = car.numberPlate.trim();
+      if (car.services.length === 0) next[`${car.key}-service`] = `Choose at least one service for car ${i + 2}`;
+      if (!plate) next[`${car.key}-plate`] = 'Number plate is required';
+      else if (plates.some((p) => samePlate(p, plate))) next[`${car.key}-plate`] = 'This plate is already in this order';
+      if (plate) plates.push(plate);
+      const price = carPrice(car);
+      if (price !== '' && (!Number.isFinite(Number(price)) || Number(price) < 0)) next[`${car.key}-total`] = 'Enter a valid price of 0 or more';
+    });
     if (values.paymentMethod === WALLET_METHOD) {
       if (!wallet) next.paymentMethod = 'This phone number has no wallet';
       else if (!(Number(totalValue) > 0)) next.paymentMethod = 'The total must be more than 0 to pay from the wallet';
       else if (!(walletBalance > 0)) next.paymentMethod = 'The wallet is empty. Add balance in Customer Data first.';
+      else if (multi && allCarsTotal > walletBalance) next.paymentMethod = `The wallet has ${formatQar(walletBalance)} but the ${moreCars.length + 1} cars cost ${formatQar(allCarsTotal)}. Choose Cash or Card, or remove a car.`;
+      else if (multi && moreCars.some((c) => !(Number(carPrice(c)) > 0))) next.paymentMethod = 'Every car needs a price more than 0 to pay from the wallet';
       else if (Number(totalValue) > walletBalance && !REST_METHODS.includes(values.walletRest)) next.paymentMethod = 'Choose how the rest is paid';
     }
     return next;
@@ -206,6 +325,14 @@ export default function NewOrderModal({ onClose, onSubmit }) {
         total: Number(totalValue || 0),
         // Wallet short of the total: only the balance comes from the wallet
         ...(walletShort ? { walletAmount: walletBalance, walletRest: values.walletRest } : {}),
+        moreCars: moreCars.map((car) => ({
+          services: car.services,
+          vehicle: car.vehicle,
+          numberPlate: car.numberPlate.trim(),
+          extras: car.extras,
+          subtotal: priceFor(car.services, car.vehicle, car.extras),
+          total: Number(carPrice(car) || 0),
+        })),
       });
     } catch (err) {
       console.error('Create car wash order error', err);
@@ -260,44 +387,10 @@ export default function NewOrderModal({ onClose, onSubmit }) {
             </div>
 
             {/* Service */}
-            <SectionHeader icon={Droplets} title="Service" />
+            <SectionHeader icon={multi ? Car : Droplets} title={multi ? 'Car 1' : 'Service'} />
             <fieldset className="md:col-span-2" aria-describedby={errors.service ? 'new-order-service-error' : 'new-order-service-hint'}>
               <legend className="block text-[13px] font-medium text-gray-700 mb-1.5">Services<Required /></legend>
-              {SERVICE_GROUPS.map((group) => (
-                <div key={group.key} className="mb-2 last:mb-0">
-                  <div className="text-[11px] font-semibold text-gray-500 mb-1">{group.title}</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {group.services.map((svc) => {
-                      const checked = form.services.includes(svc.name);
-                      const price = form.vehicle ? svc.prices[form.vehicle] : undefined;
-                      const unavailable = form.vehicle && price === undefined;
-                      return (
-                        <label
-                          key={svc.name}
-                          className={`flex items-center gap-2.5 px-3 py-2 mb-0 border text-sm font-normal cursor-pointer transition-colors ${
-                            checked ? 'border-[var(--primary)] bg-[var(--primary-light)]' : 'border-gray-200 hover:border-gray-300'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleService(svc.name)}
-                            className="w-4 h-4 accent-[var(--primary)]"
-                          />
-                          <span className="flex-1 text-gray-800">{svc.name}</span>
-                          <span className="text-xs text-gray-500 whitespace-nowrap">
-                            {unavailable
-                              ? `Not for ${form.vehicle}`
-                              : price !== undefined
-                              ? `QAR ${price.toLocaleString('en-US')}`
-                              : `From QAR ${Math.min(...Object.values(svc.prices)).toLocaleString('en-US')}`}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+              <ServicePicker services={form.services} vehicle={form.vehicle} onToggle={toggleService} />
               <FieldError id="new-order-service-error" message={errors.service} />
               {!errors.service && (
                 <p id="new-order-service-hint" className="mt-1 text-[11px] text-gray-500">
@@ -325,30 +418,94 @@ export default function NewOrderModal({ onClose, onSubmit }) {
             </div>
             <div className="md:col-span-2">
               <span className="block text-[13px] font-medium text-gray-700 mb-1.5">{OTHER_SERVICES_TITLE}</span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {EXTRAS.map((extra) => {
-                  const checked = form.extras.includes(extra.name);
-                  return (
-                    <label
-                      key={extra.name}
-                      className={`flex items-center gap-2.5 px-3 py-2 mb-0 border text-sm font-normal cursor-pointer transition-colors ${
-                        checked ? 'border-[var(--primary)] bg-[var(--primary-light)]' : 'border-gray-200 hover:border-gray-300'
-                      }`}
-                    >
+              <ExtrasPicker extras={form.extras} onToggle={toggleExtra} />
+            </div>
+
+            {/* Cars 2, 3, … of the same customer: each becomes its own order */}
+            {moreCars.map((car, i) => {
+              const n = i + 2;
+              const id = (f) => `new-order-${car.key}-${f}`;
+              const price = carPrice(car);
+              const listPrice = priceFor(car.services, car.vehicle, car.extras);
+              return (
+                <section key={car.key} className="md:col-span-2 mt-3 border border-gray-200 bg-gray-50/60 p-4" aria-label={`Car ${n}`}>
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      <Car className="w-4 h-4 text-[var(--primary)]" aria-hidden="true" /> Car {n}
+                    </span>
+                    <button type="button" onClick={() => removeCar(car.key)} className="flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-700">
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" /> Remove car {n}
+                    </button>
+                  </div>
+                  <fieldset aria-describedby={errors[`${car.key}-service`] ? id('service-error') : undefined}>
+                    <legend className="block text-[13px] font-medium text-gray-700 mb-1.5">Services<Required /></legend>
+                    <ServicePicker services={car.services} vehicle={car.vehicle} onToggle={(name) => toggleCarService(car.key, name)} />
+                    <FieldError id={id('service-error')} message={errors[`${car.key}-service`]} />
+                  </fieldset>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-3 mt-3">
+                    <div>
+                      <label htmlFor={id('vehicle')}>Vehicle Type <span className="text-gray-400 font-normal">(optional)</span></label>
+                      <select id={id('vehicle')} value={car.vehicle} onChange={(e) => updateCar(car.key, () => ({ vehicle: e.target.value }))}>
+                        <option value="">Select vehicle type</option>
+                        {vehiclesForServices(car.services).map((v) => {
+                          const p = servicesPrice(car.services, v);
+                          return <option key={v} value={v}>{v}{p !== undefined ? ` — QAR ${p.toLocaleString('en-US')}` : ''}</option>;
+                        })}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor={id('plate')}>Number Plate<Required /></label>
                       <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleExtra(extra.name)}
-                        className="w-4 h-4 accent-[var(--primary)]"
+                        id={id('plate')}
+                        value={car.numberPlate}
+                        onChange={(e) => { updateCar(car.key, () => ({ numberPlate: e.target.value })); clearError(`${car.key}-plate`); }}
+                        placeholder="e.g. 123456"
+                        autoComplete="off"
+                        aria-invalid={!!errors[`${car.key}-plate`]}
+                        aria-describedby={errors[`${car.key}-plate`] ? id('plate-error') : undefined}
                       />
-                      <span className="flex-1 text-gray-800">{extra.name}</span>
-                      <span className="text-xs text-gray-500 whitespace-nowrap">
-                        {extra.from ? 'From ' : ''}QAR {extra.price}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
+                      <FieldError id={id('plate-error')} message={errors[`${car.key}-plate`]} />
+                    </div>
+                  </div>
+                  <div className="mt-3">
+                    <span className="block text-[13px] font-medium text-gray-700 mb-1.5">{OTHER_SERVICES_TITLE}</span>
+                    <ExtrasPicker extras={car.extras} onToggle={(name) => updateCar(car.key, (c) => ({ extras: toggleIn(c.extras, name) }))} />
+                  </div>
+                  <div className="mt-3 max-w-[50%] min-w-[180px]">
+                    <label htmlFor={id('total')}>Price for car {n} (QAR)</label>
+                    <input
+                      id={id('total')}
+                      type="number"
+                      min="0"
+                      step="any"
+                      inputMode="decimal"
+                      value={price}
+                      onChange={(e) => { updateCar(car.key, () => ({ total: e.target.value, priceTouched: true })); clearError(`${car.key}-total`); }}
+                      placeholder="0"
+                      aria-invalid={!!errors[`${car.key}-total`]}
+                    />
+                    <FieldError id={id('total-error')} message={errors[`${car.key}-total`]} />
+                    {!errors[`${car.key}-total`] && car.priceTouched && listPrice > 0 && Number(price) !== listPrice && (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        Edited manually.{' '}
+                        <button type="button" onClick={() => updateCar(car.key, () => ({ total: '', priceTouched: false }))} className="text-[var(--primary)] font-medium underline">
+                          Use QAR {listPrice.toLocaleString('en-US')}
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                onClick={addCar}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 border border-dashed border-[var(--primary)] text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-light)] transition-colors"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" /> Add another car
+              </button>
+              <p className="mt-1 text-[11px] text-gray-500">Same customer, more cars: each car is saved as its own order with its own number and token.</p>
             </div>
 
             {/* Date & time */}
@@ -402,7 +559,7 @@ export default function NewOrderModal({ onClose, onSubmit }) {
                 <p className="mt-1 text-[11px] text-gray-500">This customer has {formatQar(walletBalance)} in their wallet.</p>
               )}
               {!errors.paymentMethod && byWallet && !walletShort && (
-                <p className="mt-1 text-[11px] text-gray-500">The total is taken from the wallet when the order is saved.</p>
+                <p className="mt-1 text-[11px] text-gray-500">{multi ? 'Every car is paid from the wallet when the orders are saved.' : 'The total is taken from the wallet when the order is saved.'}</p>
               )}
               {!errors.paymentMethod && walletShort && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-gray-700" role="radiogroup" aria-label="How the rest is paid">
@@ -461,7 +618,7 @@ export default function NewOrderModal({ onClose, onSubmit }) {
               </div>
             </fieldset>
             <div>
-              <label htmlFor="new-order-total">Total (QAR)</label>
+              <label htmlFor="new-order-total">{multi ? 'Price for car 1 (QAR)' : 'Total (QAR)'}</label>
               <input
                 id="new-order-total"
                 name="total"
@@ -497,6 +654,15 @@ export default function NewOrderModal({ onClose, onSubmit }) {
                 </p>
               )}
             </div>
+            {multi && (
+              <div className="md:col-span-2 flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 bg-[var(--primary-light)] text-sm" aria-live="polite">
+                <span className="text-gray-700">
+                  {moreCars.length + 1} cars, {moreCars.length + 1} separate orders
+                  {form.discount === 'Coupon' ? ' · the coupon is used on car 1 only' : ''}
+                </span>
+                <span className="font-semibold text-gray-900">All cars: {formatQar(allCarsTotal)}</span>
+              </div>
+            )}
 
             <div className="md:col-span-2 pt-3 mt-2 border-t border-gray-100">
               <label htmlFor="new-order-notes">Notes</label>
@@ -518,7 +684,7 @@ export default function NewOrderModal({ onClose, onSubmit }) {
             </button>
             <button type="submit" disabled={saving} className="px-5 py-2 text-sm font-medium bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] transition-colors flex items-center gap-2 disabled:opacity-50">
               {saving && <Loader className="w-4 h-4 animate-spin" aria-hidden="true" />}
-              {saving ? 'Saving…' : 'Create Order'}
+              {saving ? 'Saving…' : multi ? `Create ${moreCars.length + 1} Orders` : 'Create Order'}
             </button>
           </div>
         </form>

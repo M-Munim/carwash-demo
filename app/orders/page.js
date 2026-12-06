@@ -1135,9 +1135,15 @@ export default function OrdersPage() {
 
   // New order: saved on the server first; throws so the form keeps the data and shows why.
   // Wallet: the order is saved unpaid, then paid from the wallet on the server.
-  const handleCreateOrder = useCallback(async (values) => {
+  // More than one car (values.moreCars): each car is its own order, with its own
+  // booking number, plate, tokens and status, so the queue counts every car.
+  const handleCreateOrder = useCallback(async (input) => {
+    const { moreCars = [], ...values } = input;
+    const count = 1 + moreCars.length;
+    const carNote = (v, n) => (count > 1 ? { ...v, notes: [v.notes, `Car ${n} of ${count} (same customer)`].filter(Boolean).join(' · ') } : v);
     const byWallet = values.paymentMethod === WALLET_METHOD;
-    let created = await createCarWashOrder(byWallet ? { ...values, paymentMethod: '', paymentType: '', paymentStatus: 'unpaid' } : values);
+    const unpaidFirst = (v) => (byWallet ? { ...v, paymentMethod: '', paymentType: '', paymentStatus: 'unpaid' } : v);
+    let created = await createCarWashOrder(unpaidFirst(carNote(values, 1)));
     let walletNote = '';
     let walletError = '';
     if (byWallet && created) {
@@ -1153,18 +1159,63 @@ export default function OrdersPage() {
           ? ` and paid: ${formatQar(paid.paid)} from the wallet + ${formatQar(paid.rest)} ${paid.rest_method} · balance left ${formatQar(paid.wallet?.balance)}`
           : ` and paid from the wallet · balance left ${formatQar(paid.wallet?.balance)}`;
       } catch (error) {
-        walletError = error.message || 'server error';
+        walletError = `#${created.id}: ${error.message || 'server error'}`;
       }
     }
-    if (created) setOrders((prev) => [created, ...prev.filter((o) => o.id !== created.id)]);
-    else await loadData();
+
+    // The other cars: same customer, date, discount and payment; each its own order.
+    // (A coupon serial is used once, on car 1 only.)
+    const others = [];
+    let carError = '';
+    for (const [i, car] of moreCars.entries()) {
+      const v = carNote({
+        ...values,
+        ...car,
+        walletAmount: undefined,
+        walletRest: undefined,
+        discount: values.discount === 'Coupon' ? '' : values.discount,
+        couponSerial: '',
+      }, i + 2);
+      let order;
+      try {
+        order = await createCarWashOrder(unpaidFirst(v));
+      } catch (error) {
+        // Car 1 (and any before this one) are saved: don't keep the form, or a retry would save them twice.
+        carError = `Car ${i + 2} (plate ${car.numberPlate}) was NOT saved: ${error.message || 'server error'}. Add it as a new order.`;
+        break;
+      }
+      if (byWallet && order) {
+        try {
+          const res = await walletService.payOrder(order.originalId, {});
+          const paid = res.data?.data || {};
+          order = { ...order, status: 'paid', paymentMethod: WALLET_METHOD, walletPaid: paid.paid, hasPaymentStatus: true };
+          walletNote = ` and paid from the wallet · balance left ${formatQar(paid.wallet?.balance)}`;
+        } catch (error) {
+          walletError = [walletError, `#${order.id}: ${error.message || 'server error'}`].filter(Boolean).join('; ');
+        }
+      }
+      if (order) others.push(order);
+    }
+
+    const saved = [created, ...others].filter(Boolean);
+    if (saved.length === count) {
+      const ids = new Set(saved.map((o) => o.id));
+      setOrders((prev) => [...[...saved].reverse(), ...prev.filter((o) => !ids.has(o.id))]);
+    } else {
+      await loadData();
+    }
     setShowNewOrder(false);
     setActiveTab('all');
     setQuery('');
     // Open the new order, so staff can send the customer their receipt straight away.
     if (created) setSelectedId(created.id);
-    if (walletError) {
-      setToast({ message: `Order #${created.id} saved but NOT paid: ${walletError}`, type: 'error' });
+    const numbers = saved.map((o) => `#${o.id}`).join(', ');
+    if (carError) {
+      setToast({ message: `Saved ${numbers || 'car 1'}. ${carError}`, type: 'error' });
+    } else if (walletError) {
+      setToast({ message: `Order${saved.length > 1 ? 's' : ''} ${numbers} saved but NOT paid from the wallet: ${walletError}`, type: 'error' });
+    } else if (count > 1) {
+      setToast({ message: `${count} orders for ${values.customerName} saved: ${numbers}${walletNote}`, type: 'success' });
     } else {
       setToast({ message: `Order${created ? ` #${created.id}` : ''} for ${values.customerName} saved${walletNote}`, type: 'success' });
     }
