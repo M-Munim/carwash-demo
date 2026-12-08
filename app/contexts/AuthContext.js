@@ -37,6 +37,7 @@ export const ROLE_PERMISSIONS = {
     canDeleteInventory: true,
     canManageExpenses: true,
     canRefundWallet: true,
+    canCancelMembership: true,
   },
   [ROLES.ADMIN]: {
     canAccessDashboard: true,
@@ -54,6 +55,7 @@ export const ROLE_PERMISSIONS = {
     canDeleteInventory: false,
     canManageExpenses: false,
     canRefundWallet: false,
+    canCancelMembership: false,
   },
 };
 

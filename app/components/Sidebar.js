@@ -1,6 +1,6 @@
 'use client';
 
-import { Droplets, Users, MonitorSmartphone, Tv, MonitorPlay, ClipboardCheck, Megaphone, Boxes, Receipt, ClipboardList, ExternalLink, X, ChevronRight, RotateCcw } from 'lucide-react';
+import { Droplets, Users, MonitorSmartphone, Tv, MonitorPlay, ClipboardCheck, Megaphone, Boxes, Receipt, ClipboardList, ExternalLink, X, ChevronRight, RotateCcw, CreditCard } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
@@ -21,6 +21,8 @@ function resetDemo() {
 const menuItems = [
   { icon: Droplets, label: 'Car Wash Orders', href: '/orders' },
   { icon: Users, label: 'Customer Data', href: '/customer-data' },
+  // Virtual membership cards: sell, renew, scan for a free wash.
+  { icon: CreditCard, label: 'Membership Cards', href: '/memberships' },
   // Work orders for a visit: customer + vehicle, checks, services, technician, status.
   { icon: ClipboardList, label: 'Job Cards', href: '/job-cards' },
   // Daily closing report: cash / card / online collected, export, print, WhatsApp.

@@ -165,6 +165,21 @@ export const API_PATHS = {
         TRANSACTIONS: "/api/v1/wallet/transactions",
     },
 
+    // Virtual membership cards: one per car, paid monthly
+    MEMBERSHIP: {
+        PLANS: "/api/v1/membership/plans",
+        LIST: "/api/v1/memberships",
+        SUMMARY: "/api/v1/membership/summary",
+        LOOKUP: "/api/v1/membership/lookup",
+        GET: (id) => `/api/v1/membership/${id}`,
+        SELL: "/api/v1/membership/sell",
+        ACTIVATE: (id) => `/api/v1/membership/activate/${id}`,
+        RENEW: (id) => `/api/v1/membership/renew/${id}`,
+        USE: (id) => `/api/v1/membership/use/${id}`,
+        UNDO_USE: (id) => `/api/v1/membership/undo-use/${id}`,
+        CANCEL: (id) => `/api/v1/membership/cancel/${id}`,
+    },
+
     // Job cards: the work order for one visit
     JOB_CARDS: {
         GET_ALL: "/api/v1/job-cards",

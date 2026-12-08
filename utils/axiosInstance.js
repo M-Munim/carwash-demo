@@ -347,6 +347,27 @@ export const walkInCustomerService = {
     updateVehicle: (id, body) => api.put(API_PATHS.CUSTOMERS.VEHICLE_UPDATE(id), body),
 };
 
+// ---------- MEMBERSHIP CARDS ----------
+export const membershipService = {
+    /** { plans, regular_wash, vip_wash, payment_methods } */
+    plans: () => api.get(API_PATHS.MEMBERSHIP.PLANS),
+    /** params: { state, search, page, limit } → { data, pagination } */
+    list: (params) => api.get(API_PATHS.MEMBERSHIP.LIST, { params }),
+    summary: () => api.get(API_PATHS.MEMBERSHIP.SUMMARY),
+    /** q: the scanned QR text, a member number or a plate → data: card or null */
+    lookup: (q) => api.get(API_PATHS.MEMBERSHIP.LOOKUP, { params: { q } }),
+    get: (id) => api.get(API_PATHS.MEMBERSHIP.GET(id)),
+    /** body: { plan, phone, name, cars: [{ plate, vehicle_type, holder_name?, member_phone? }], payment_method, note? } */
+    sell: (body) => api.post(API_PATHS.MEMBERSHIP.SELL, body),
+    activate: (id, payment_method) => api.post(API_PATHS.MEMBERSHIP.ACTIVATE(id), { payment_method }),
+    renew: (id, payment_method) => api.post(API_PATHS.MEMBERSHIP.RENEW(id), { payment_method }),
+    /** kind: regular | vip */
+    use: (id, kind, booking_id) => api.post(API_PATHS.MEMBERSHIP.USE(id), { kind, booking_id }),
+    undoUse: (useId) => api.post(API_PATHS.MEMBERSHIP.UNDO_USE(useId)),
+    /** Super Admin only */
+    cancel: (id, reason) => api.put(API_PATHS.MEMBERSHIP.CANCEL(id), { reason }),
+};
+
 // ---------- CUSTOMER WALLET ----------
 export const walletService = {
     /** Every wallet: [{ id, phone, name, balance }] */
