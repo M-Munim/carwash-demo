@@ -273,7 +273,8 @@ export const broadcastService = {
 
     removeOptOut: (phone) => api.put(API_PATHS.BROADCAST.OPT_OUT_DELETE(phone)),
 
-    getTemplates: () => api.get(API_PATHS.BROADCAST.TEMPLATES),
+    // No params: every template (the broadcast form). { page, limit }: one page.
+    getTemplates: (params) => api.get(API_PATHS.BROADCAST.TEMPLATES, params ? { params } : undefined),
 
     addTemplate: (body) => api.post(API_PATHS.BROADCAST.TEMPLATE_ADD, body),
 

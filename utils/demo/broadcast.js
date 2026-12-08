@@ -832,8 +832,18 @@ r('PUT', '/api/v1/broadcast/opt-outs/delete/:phone', ({ db, params }) => {
 const templateNotFound = () => httpError(404, 'Template not found');
 const notConnected = () => conflict('Connect the Meta WhatsApp Business account first (WhatsApp settings).', { code: 'whatsapp_not_connected' });
 
-r('GET', '/api/v1/broadcast/templates', ({ db }) => {
+// All templates, or one page with ?page=1&limit=15 (same as the real server)
+r('GET', '/api/v1/broadcast/templates', ({ db, query = {} }) => {
   const data = sortTemplates(liveTemplates(db)).map(clean);
+  if (query.page !== undefined) {
+    const page = Math.max(1, Math.floor(Number(query.page)) || 1);
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit)) || 15));
+    const total = data.length;
+    return {
+      success: true, message: 'Templates fetched', total_records: total, data: data.slice((page - 1) * limit, page * limit),
+      pagination: { page, per_page: limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) },
+    };
+  }
   return { success: true, message: 'Templates fetched', total_records: data.length, data };
 });
 

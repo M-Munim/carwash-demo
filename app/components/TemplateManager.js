@@ -34,6 +34,20 @@ import {
  */
 const REVIEWED = ['approved', 'rejected', 'paused', 'disabled'];
 const SUBMITTABLE = ['draft', 'rejected'];
+const PAGE_SIZES = [15, 20, 25];
+
+/** Page numbers to show: first, last, and two around the current one, with gaps. */
+function pageList(current, total) {
+  const keep = new Set([1, total, current - 1, current, current + 1].filter((n) => n >= 1 && n <= total));
+  const out = [];
+  let last = 0;
+  for (const n of [...keep].sort((a, b) => a - b)) {
+    if (n - last > 1) out.push('gap' + n);
+    out.push(n);
+    last = n;
+  }
+  return out;
+}
 
 const errorText = (err, fallback) =>
   (err?.status === 404 ? 'The server is not updated for message templates yet.' : err?.message || fallback);
@@ -376,6 +390,34 @@ export default function TemplateManager({ templates, loading, sendingEnabled, on
   const autoSynced = useRef(false);
   const anyPending = templates.some((t) => t.status === 'pending');
 
+  // The table shows one page from the server. `templates` (the full list) is
+  // reloaded by the page after every change, which also reloads this page.
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(PAGE_SIZES[0]);
+  const [paged, setPaged] = useState({ rows: [], total: 0, totalPages: 1, loaded: false });
+  const [pageError, setPageError] = useState(null);
+  useEffect(() => {
+    let stale = false;
+    (async () => {
+      try {
+        const res = await broadcastService.getTemplates({ page, limit: perPage });
+        if (stale) return;
+        const p = res.data?.pagination;
+        const totalPages = p?.total_pages || 1;
+        // Last page emptied by a delete: step back
+        if (page > totalPages) { setPage(totalPages); return; }
+        setPaged({ rows: res.data?.data || [], total: p?.total ?? (res.data?.data || []).length, totalPages, loaded: true });
+        setPageError(null);
+      } catch (err) {
+        if (stale) return;
+        console.error('Load templates page error:', err);
+        setPageError(errorText(err, 'Could not load the templates.'));
+      }
+    })();
+    return () => { stale = true; };
+  }, [page, perPage, templates]);
+  const rows = paged.loaded ? paged.rows : templates.slice(0, perPage);
+
   const sync = async (quiet = false) => {
     setSyncing(true);
     try {
@@ -489,7 +531,7 @@ export default function TemplateManager({ templates, loading, sendingEnabled, on
               </tr>
             </thead>
             <tbody>
-              {templates.map((t) => {
+              {rows.map((t) => {
                 const status = TEMPLATE_STATUS[t.status] || TEMPLATE_STATUS.draft;
                 return (
                   <tr key={t.id} className="border-b border-gray-50 last:border-0 align-top">
@@ -559,6 +601,55 @@ export default function TemplateManager({ templates, loading, sendingEnabled, on
               })}
             </tbody>
           </table>
+          {pageError && <p className="px-5 py-2 text-sm text-red-700" role="alert">{pageError}</p>}
+          <nav className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 text-sm" aria-label="Templates pages">
+            <div className="flex items-center gap-2 text-gray-600">
+              <label htmlFor="tpl-per-page" className="!mb-0 whitespace-nowrap">Show</label>
+              <select
+                id="tpl-per-page"
+                value={perPage}
+                onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}
+                className="!w-[76px] !py-1"
+              >
+                {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <span className="whitespace-nowrap">
+                per page · {paged.total ? `${(page - 1) * perPage + 1}–${Math.min(page * perPage, paged.total)} of ${paged.total}` : `${rows.length}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                className="px-3 py-1.5 text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Previous
+              </button>
+              {pageList(page, paged.totalPages).map((n) => (typeof n === 'string'
+                ? <span key={n} className="px-1 text-gray-400" aria-hidden="true">…</span>
+                : (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setPage(n)}
+                    aria-current={n === page ? 'page' : undefined}
+                    aria-label={`Page ${n}`}
+                    className={`min-w-[34px] px-2 py-1.5 border ${n === page ? 'bg-[var(--primary)] border-[var(--primary)] text-white font-semibold' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                  >
+                    {n}
+                  </button>
+                )))}
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(paged.totalPages, p + 1))}
+                disabled={page >= paged.totalPages}
+                className="px-3 py-1.5 text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Next
+              </button>
+            </div>
+          </nav>
         </div>
       )}
 
