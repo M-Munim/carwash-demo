@@ -6,7 +6,7 @@ import { useFocusTrap } from '@/app/hooks/useFocusTrap';
 import { membershipService } from '../../utils/axiosInstance';
 import { MEMBERSHIP_PLANS, MEMBERSHIP_PAY_METHODS, findPlan, priceFor, qar } from '../../utils/membership';
 
-const emptyCar = (type = '') => ({ plate: '', vehicle_type: type, holder_name: '', member_phone: '' });
+const emptyCar = (type = '') => ({ plate: '', car_name: '', vehicle_type: type, holder_name: '', member_phone: '' });
 
 /**
  * Sell membership cards at the counter: card type, member, the car(s) and how
@@ -58,6 +58,7 @@ export default function MembershipSellModal({ onClose, onSold, initial = {} }) {
         cars: cars.map((c) => ({
           plate: c.plate.trim(),
           vehicle_type: c.vehicle_type,
+          car_name: c.car_name.trim() || undefined,
           holder_name: isFamily ? c.holder_name.trim() || undefined : undefined,
           member_phone: isFamily ? c.member_phone.trim() || undefined : undefined,
         })),
@@ -125,10 +126,14 @@ export default function MembershipSellModal({ onClose, onSold, initial = {} }) {
             <legend className="text-sm font-medium text-gray-700 mb-1">{isFamily ? 'Family cars (each gets its own card)' : 'Car'}</legend>
             {cars.map((c, i) => (
               <div key={i} className="border border-gray-200 p-3 space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-end">
                   <div>
                     <label htmlFor={`ms-plate-${i}`}>Plate number</label>
                     <input id={`ms-plate-${i}`} value={c.plate} onChange={(e) => setCar(i, 'plate', e.target.value.toUpperCase())} maxLength={30} autoComplete="off" />
+                  </div>
+                  <div>
+                    <label htmlFor={`ms-car-${i}`}>Car name <span className="text-gray-400 font-normal">(optional)</span></label>
+                    <input id={`ms-car-${i}`} value={c.car_name} onChange={(e) => setCar(i, 'car_name', e.target.value)} placeholder="e.g. Toyota Camry" maxLength={100} autoComplete="off" />
                   </div>
                   <div>
                     <label htmlFor={`ms-type-${i}`}>Car type</label>

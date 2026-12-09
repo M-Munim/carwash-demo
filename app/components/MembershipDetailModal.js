@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { X, CreditCard, Loader2, AlertCircle, Droplets, Crown, RefreshCw, Ban, Undo2, CheckCircle2 } from 'lucide-react';
+import { X, CreditCard, Loader2, AlertCircle, Droplets, Crown, RefreshCw, Ban, Undo2, CheckCircle2, Pencil } from 'lucide-react';
 import { useFocusTrap } from '@/app/hooks/useFocusTrap';
 import { useAuth } from '../contexts/AuthContext';
 import { membershipService } from '../../utils/axiosInstance';
@@ -26,6 +26,7 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
   const [method, setMethod] = useState('Cash');
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
+  const [editing, setEditing] = useState(null); // { holder_name, car_name, member_phone } while editing
 
   const load = useCallback(async () => {
     try {
@@ -51,8 +52,10 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
       setDone(res.data?.message || 'Done');
       await load();
       onChanged?.(res.data?.message);
+      return true;
     } catch (err) {
       setError(err?.message || 'Something went wrong.');
+      return false;
     } finally {
       setBusy('');
     }
@@ -87,15 +90,61 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
                 <MembershipCard card={card} />
                 <dl className="text-sm space-y-2">
                   <div className="flex justify-between gap-2"><dt className="text-gray-500">Status</dt><dd><span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${state.pill}`}>{state.label}</span></dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-gray-500">Car</dt><dd className="font-medium">{card.plate} · {card.vehicle_type}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-gray-500">Car</dt><dd className="font-medium text-right">{card.plate} · {card.vehicle_type}{card.car_name ? <span className="block text-xs text-gray-500 font-normal">{card.car_name}</span> : null}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-gray-500">Price</dt><dd className="font-medium">{qar(card.monthly_price)} / month</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-gray-500">Valid until</dt><dd className="font-medium">{dayText(card.valid_until)}{card.state === 'active' ? ` (${card.days_left} days)` : ''}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-gray-500">VIP washes left</dt><dd className="font-bold text-[var(--primary)]">{card.vip_left} of {card.vip_allowed}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-gray-500">Free washes this month</dt><dd className="font-medium">{card.regular_used}</dd></div>
+                  {card.reminded_for && card.reminded_for === card.valid_until && <div className="flex justify-between gap-2"><dt className="text-gray-500">Renew reminder</dt><dd className="font-medium">Sent</dd></div>}
                   {card.member_phone && <div className="flex justify-between gap-2"><dt className="text-gray-500">Shared with</dt><dd className="font-medium">{card.member_phone}</dd></div>}
+                  {card.state !== 'cancelled' && !editing && (
+                    <div className="pt-1">
+                      <button type="button" onClick={() => setEditing({ holder_name: card.holder_name || '', car_name: card.car_name || '', member_phone: card.member_phone || '' })}
+                        className="flex items-center gap-1 text-xs font-medium text-[var(--primary)] hover:underline">
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" /> Edit name, car or sharing
+                      </button>
+                    </div>
+                  )}
                   {card.cancel_reason && <div className="flex justify-between gap-2"><dt className="text-gray-500">Cancel reason</dt><dd>{card.cancel_reason}</dd></div>}
                 </dl>
               </div>
+
+              {editing && card.state !== 'cancelled' && (
+                <form
+                  className="border border-gray-200 p-4 space-y-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run('edit', () => membershipService.update(card.id, {
+                      holder_name: editing.holder_name.trim(),
+                      car_name: editing.car_name.trim(),
+                      member_phone: editing.member_phone.trim(),
+                    })).then((ok) => ok && setEditing(null));
+                  }}
+                >
+                  <h3 className="text-sm font-semibold text-gray-900">Card details</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="ed-name">Name on the card</label>
+                      <input id="ed-name" value={editing.holder_name} onChange={(e) => setEditing({ ...editing, holder_name: e.target.value })} maxLength={150} />
+                    </div>
+                    <div>
+                      <label htmlFor="ed-car">Car name</label>
+                      <input id="ed-car" value={editing.car_name} onChange={(e) => setEditing({ ...editing, car_name: e.target.value })} placeholder="e.g. Toyota Camry" maxLength={100} />
+                    </div>
+                    <div>
+                      <label htmlFor="ed-phone">Shared with (mobile)</label>
+                      <input id="ed-phone" type="tel" dir="ltr" value={editing.member_phone} onChange={(e) => setEditing({ ...editing, member_phone: e.target.value })} placeholder="Empty = not shared" />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-500">The person with the shared mobile sees this card, with its own QR code, in their app.</p>
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={!!busy || !editing.holder_name.trim()} className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] disabled:opacity-60">
+                      {busy === 'edit' && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Save
+                    </button>
+                    <button type="button" onClick={() => setEditing(null)} className="px-4 py-2 text-sm font-medium border border-gray-300 text-gray-700">Cancel</button>
+                  </div>
+                </form>
+              )}
 
               {done && <div className="flex items-center gap-2 px-3 py-2 text-sm bg-green-50 border border-green-200 text-green-800" role="status"><CheckCircle2 className="w-4 h-4" aria-hidden="true" />{done}</div>}
               {error && <div className="flex items-start gap-2 px-3 py-2 text-sm bg-red-50 border border-red-200 text-red-700" role="alert"><AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />{error}</div>}
@@ -183,7 +232,7 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
                         <label htmlFor="cancel-reason">Why is it cancelled?</label>
                         <input id="cancel-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={255} placeholder="e.g. Customer sold the car" />
                       </div>
-                      <button type="button" disabled={!reason.trim() || !!busy} onClick={() => run('cancel', () => membershipService.cancel(card.id, reason.trim())).then(() => setCancelling(false))}
+                      <button type="button" disabled={!reason.trim() || !!busy} onClick={() => run('cancel', () => membershipService.cancel(card.id, reason.trim())).then((ok) => { if (ok) { setCancelling(false); setEditing(null); } })}
                         className="px-4 py-2 text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">Cancel card</button>
                       <button type="button" onClick={() => setCancelling(false)} className="px-4 py-2 text-sm font-medium border border-gray-300 text-gray-700">Keep it</button>
                     </div>

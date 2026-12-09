@@ -54,7 +54,7 @@ function formatCard(db, m) {
   return {
     id: m.id, member_no: m.member_no, qr: `${QR_PREFIX}${m.qr_token}`, plan: m.plan, plan_name: plan?.name || m.plan,
     family_id: m.family_id, phone: m.phone, holder_name: m.holder_name, member_phone: m.member_phone,
-    plate: m.plate, vehicle_type: m.vehicle_type, monthly_price: plan ? priceFor(plan, m.vehicle_type) : null,
+    plate: m.plate, vehicle_type: m.vehicle_type, car_name: m.car_name || null, monthly_price: plan ? priceFor(plan, m.vehicle_type) : null,
     status: m.status, state,
     valid_from: current?.starts_on || next?.starts_on || last?.starts_on || null,
     valid_until: last?.ends_on || null,
@@ -112,7 +112,8 @@ function readCars(plan, cars) {
       member_phone = normalizePhone(c.member_phone);
       if (!member_phone) throw bad(`Car ${i + 1}: the family member's phone is not valid`);
     }
-    return { plate, plate_norm, vehicle_type: c.vehicle_type, price, holder_name: String(c.holder_name || '').trim() || null, member_phone };
+    const car_name = String(c.car_name || '').trim().replace(/\s+/g, ' ').slice(0, 100) || null;
+    return { plate, plate_norm, vehicle_type: c.vehicle_type, car_name, price, holder_name: String(c.holder_name || '').trim() || null, member_phone };
   });
 }
 
@@ -121,7 +122,7 @@ function newCard(db, fields) {
   const m = {
     id, member_no: fields.status === 'requested' ? null : memberNo(id), qr_token: newToken(), plan: fields.plan, family_id: fields.family_id || null,
     phone: fields.phone, holder_name: fields.holder_name, member_phone: fields.member_phone || null,
-    plate: fields.plate, plate_norm: normalizePlate(fields.plate), vehicle_type: fields.vehicle_type,
+    plate: fields.plate, plate_norm: normalizePlate(fields.plate), vehicle_type: fields.vehicle_type, car_name: fields.car_name || null,
     status: fields.status || 'active', user_id: fields.user_id || null, note: fields.note || null,
     created_by: fields.created_by, created_at: fields.created_at || nowIso(), cancelled_at: null, cancelled_by: null, cancel_reason: null,
   };
@@ -141,19 +142,19 @@ seeder(45, (d) => {
   const sale = (custIndex, plan, daysAgo, extra = {}) => {
     const [name, phone] = SAMPLE_CUSTOMERS[custIndex];
     const [type, plate] = extra.car || SAMPLE_CARS[custIndex];
-    const m = newCard(d, { plan, phone, holder_name: extra.holder || name, plate, vehicle_type: type, created_by: 'owner', family_id: extra.family_id, member_phone: extra.member_phone, created_at: new Date(Date.now() - daysAgo * DAY).toISOString() });
+    const m = newCard(d, { plan, phone, holder_name: extra.holder || name, plate, vehicle_type: type, car_name: extra.car_name || null, created_by: 'owner', family_id: extra.family_id, member_phone: extra.member_phone, created_at: new Date(Date.now() - daysAgo * DAY).toISOString() });
     const starts = addDays(t, -daysAgo);
     const p = { id: nextId('membership_periods'), membership_id: m.id, kind: 'new', starts_on: starts, ends_on: monthEnd(starts), price: priceFor(findPlan(plan), type), payment_method: extra.method || 'Cash', vip_allowed: 2, created_by: 'owner', created_at: m.created_at };
     d.membership_periods.push(p);
     for (const kind of extra.uses || []) d.membership_uses.push({ id: nextId('membership_uses'), membership_id: m.id, period_id: p.id, kind, booking_id: null, note: null, created_by: 'staff', created_at: new Date(Date.now() - DAY).toISOString(), undone_at: null, undone_by: null });
     return m;
   };
-  sale(0, 'sedan', 3, { uses: ['regular', 'regular'] });                 // Sedan, active
-  sale(1, 'suv', 27, { method: 'Card', uses: ['regular', 'vip', 'regular'] }); // SUV, expiring soon
+  sale(0, 'sedan', 3, { car_name: 'Toyota Camry', uses: ['regular', 'regular'] });                 // Sedan, active
+  sale(1, 'suv', 27, { car_name: 'Toyota Land Cruiser', method: 'Card', uses: ['regular', 'vip', 'regular'] }); // SUV, expiring soon
   const fam = { id: nextId('membership_families'), phone: SAMPLE_CUSTOMERS[2][1], name: SAMPLE_CUSTOMERS[2][0], created_by: 'owner', created_at: nowIso() };
   d.membership_families.push(fam);
   sale(2, 'family', 10, { family_id: fam.id });                          // Family: 7-Seater
-  sale(2, 'family', 10, { family_id: fam.id, car: ['Sedan', '512844'], holder: 'Mariam Khalid', member_phone: '97455012399', uses: ['vip'] });
+  sale(2, 'family', 10, { family_id: fam.id, car: ['Sedan', '512844'], car_name: 'Nissan Sunny', holder: 'Mariam Khalid', member_phone: '97455012399', uses: ['vip'] });
   sale(3, 'sedan', 40);                                                   // expired
   newCard(d, { plan: 'suv', phone: SAMPLE_CUSTOMERS[4][1], holder_name: SAMPLE_CUSTOMERS[4][0], plate: SAMPLE_CARS[4][1], vehicle_type: SAMPLE_CARS[4][0], status: 'requested', created_by: 'app', user_id: 5 });
 });
@@ -169,7 +170,7 @@ route('GET', '/api/v1/memberships', ({ db, query = {} }) => {
   const q = String(query.search || '').trim();
   const qn = normalizePlate(q);
   let list = db.memberships.slice().sort((a, b) => b.id - a.id);
-  if (q) list = list.filter((m) => (m.member_no || '').includes(q.toUpperCase()) || (qn && m.plate_norm.includes(qn)) || m.phone.includes(q.replace(/\D/g, '') || '§') || (m.holder_name || '').toLowerCase().includes(q.toLowerCase()));
+  if (q) list = list.filter((m) => (m.member_no || '').includes(q.toUpperCase()) || (qn && m.plate_norm.includes(qn)) || m.phone.includes(q.replace(/\D/g, '') || '§') || (m.member_phone || '').includes(q.replace(/\D/g, '') || '§') || (m.holder_name || '').toLowerCase().includes(q.toLowerCase()) || (m.car_name || '').toLowerCase().includes(q.toLowerCase()));
   const st = query.state || 'all';
   if (st === 'requested' || st === 'cancelled') list = list.filter((m) => m.status === st);
   if (st === 'active') list = list.filter((m) => m.status === 'active' && lastEnd(db, m.id) >= t);
@@ -234,7 +235,7 @@ route('POST', '/api/v1/membership/sell', ({ db, body = {}, user }) => {
   let family_id = null;
   if (plan.key === 'family') { family_id = nextId('membership_families'); db.membership_families.push({ id: family_id, phone, name, created_by: actor, created_at: nowIso() }); }
   const cards = list.map((c) => {
-    const m = newCard(db, { plan: plan.key, phone, holder_name: c.holder_name || name, member_phone: c.member_phone, plate: c.plate, vehicle_type: c.vehicle_type, family_id, note: body.note, created_by: actor });
+    const m = newCard(db, { plan: plan.key, phone, holder_name: c.holder_name || name, member_phone: c.member_phone && c.member_phone !== phone ? c.member_phone : null, plate: c.plate, vehicle_type: c.vehicle_type, car_name: c.car_name, family_id, note: body.note, created_by: actor });
     addPeriod(db, m, { kind: 'new', starts_on: today(), price: c.price, payment_method: body.payment_method, vip_allowed: plan.vip_washes }, actor);
     return formatCard(db, m);
   });
@@ -296,6 +297,27 @@ route('POST', '/api/v1/membership/undo-use/:id', ({ db, params, user }) => {
   u.undone_at = nowIso();
   u.undone_by = actorOf(user);
   return { success: true, message: 'Wash taken back', data: formatCard(db, cardOf(db, u.membership_id)) };
+});
+
+route('PUT', '/api/v1/membership/:id', ({ db, params, body = {} }) => {
+  ensure(db);
+  const m = cardOf(db, params.id);
+  if (m.status === 'cancelled') throw bad('This card is cancelled', 409);
+  const set = {};
+  if (body.holder_name !== undefined) {
+    const v = String(body.holder_name || '').trim().slice(0, 150);
+    if (!v) throw bad('Enter the name for the card');
+    set.holder_name = v;
+  }
+  if (body.car_name !== undefined) set.car_name = String(body.car_name || '').trim().replace(/\s+/g, ' ').slice(0, 100) || null;
+  if (body.member_phone !== undefined) {
+    const p = body.member_phone ? normalizePhone(body.member_phone) : null;
+    if (body.member_phone && !p) throw bad("The family member's phone is not valid");
+    set.member_phone = p && p !== m.phone ? p : null;
+  }
+  if (!Object.keys(set).length) throw bad('Nothing to change');
+  Object.assign(m, set);
+  return { success: true, message: 'Card details saved', data: formatCard(db, m) };
 });
 
 route('PUT', '/api/v1/membership/cancel/:id', ({ db, params, body = {}, user }) => {

@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CreditCard, Plus, RefreshCw, Search, ScanLine, AlertCircle, Loader2 } from 'lucide-react';
+import { CreditCard, Plus, RefreshCw, Search, ScanLine, AlertCircle, Loader2, Camera } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import Header from '../components/Header';
 import Toast from '../components/Toast';
 import MembershipSellModal from '../components/MembershipSellModal';
 import MembershipDetailModal from '../components/MembershipDetailModal';
+import QrCameraScanner from '../components/QrCameraScanner';
 import { membershipService } from '../../utils/axiosInstance';
 import { STATE_META, dayText, qar } from '../../utils/membership';
 
@@ -41,6 +42,7 @@ export default function MembershipsPage() {
   const [openId, setOpenId] = useState(null);
   const [scan, setScan] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const scanBox = useRef(null);
 
@@ -74,10 +76,8 @@ export default function MembershipsPage() {
     return () => clearTimeout(t);
   }, [load]);
 
-  // A USB / Bluetooth QR scanner types the code and presses Enter
-  const lookup = async (e) => {
-    e.preventDefault();
-    const q = scan.trim();
+  const findCard = useCallback(async (text) => {
+    const q = String(text || '').trim();
     if (!q) return;
     setScanning(true);
     try {
@@ -89,7 +89,19 @@ export default function MembershipsPage() {
     } finally {
       setScanning(false);
     }
+  }, []);
+
+  // A USB / Bluetooth QR scanner types the code and presses Enter
+  const lookup = (e) => {
+    e.preventDefault();
+    findCard(scan);
   };
+
+  // The camera read a QR code
+  const onCameraResult = useCallback((text) => {
+    setCameraOpen(false);
+    findCard(text);
+  }, [findCard]);
 
   const tiles = [
     { key: 'active', label: 'Active cards', value: summary?.active },
@@ -117,13 +129,16 @@ export default function MembershipsPage() {
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-gray-900">Customer has a card?</h2>
-                <p className="text-xs text-gray-500">Scan the QR on their phone, or type the member number or plate.</p>
+                <p className="text-xs text-gray-500">Scan the QR on their phone (scanner or camera), or type the member number or plate.</p>
               </div>
             </div>
             <div className="flex flex-1 gap-2">
               <input ref={scanBox} value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Scan QR · MT-100123 · plate" aria-label="Scan or type the card" autoFocus autoComplete="off" className="flex-1" />
               <button type="submit" disabled={scanning || !scan.trim()} className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-gray-900 text-white hover:bg-black disabled:opacity-50">
                 {scanning ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Search className="w-4 h-4" aria-hidden="true" />} Find card
+              </button>
+              <button type="button" onClick={() => setCameraOpen(true)} className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 whitespace-nowrap">
+                <Camera className="w-4 h-4" aria-hidden="true" /> Camera
               </button>
             </div>
           </form>
@@ -214,7 +229,7 @@ export default function MembershipsPage() {
                             <div className="font-medium text-gray-900">{c.holder_name || '—'}</div>
                             <div className="text-xs text-gray-500 font-mono">{c.member_no || 'not active yet'} · {c.phone}</div>
                           </td>
-                          <td className="px-3 py-3"><div className="font-mono font-medium">{c.plate}</div><div className="text-xs text-gray-500">{c.vehicle_type}</div></td>
+                          <td className="px-3 py-3"><div className="font-mono font-medium">{c.plate}</div><div className="text-xs text-gray-500">{c.car_name ? `${c.car_name} · ` : ''}{c.vehicle_type}</div></td>
                           <td className="px-3 py-3">{c.plan_name}{c.family_id ? <div className="text-xs text-gray-500">Family #{c.family_id}</div> : null}</td>
                           <td className="px-3 py-3"><span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${st.pill}`}>{st.label}</span></td>
                           <td className="px-3 py-3 whitespace-nowrap">{dayText(c.valid_until)}{c.state === 'active' && <div className="text-xs text-gray-500">{c.days_left} days left</div>}</td>
@@ -256,6 +271,7 @@ export default function MembershipsPage() {
         />
       )}
       {openId && <MembershipDetailModal id={openId} onClose={() => { setOpenId(null); scanBox.current?.focus(); }} onChanged={() => load()} />}
+      {cameraOpen && <QrCameraScanner onResult={onCameraResult} onClose={() => setCameraOpen(false)} title="Scan membership card" />}
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>
   );

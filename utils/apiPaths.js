@@ -177,6 +177,7 @@ export const API_PATHS = {
         RENEW: (id) => `/api/v1/membership/renew/${id}`,
         USE: (id) => `/api/v1/membership/use/${id}`,
         UNDO_USE: (id) => `/api/v1/membership/undo-use/${id}`,
+        UPDATE: (id) => `/api/v1/membership/${id}`,
         CANCEL: (id) => `/api/v1/membership/cancel/${id}`,
     },
 

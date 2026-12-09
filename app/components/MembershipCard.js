@@ -42,6 +42,7 @@ export default function MembershipCard({ card }) {
             <div>
               <div className={`text-[9px] font-semibold tracking-wider ${d.muted}`}>VEHICLE PLATE NO.</div>
               <div className="text-sm font-bold font-mono">{card.plate}</div>
+              {card.car_name && <div className={`text-[10px] font-medium truncate ${d.muted}`}>{card.car_name}</div>}
             </div>
           </div>
           <div className={`text-[10px] ${d.muted}`}>

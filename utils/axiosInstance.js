@@ -357,13 +357,15 @@ export const membershipService = {
     /** q: the scanned QR text, a member number or a plate → data: card or null */
     lookup: (q) => api.get(API_PATHS.MEMBERSHIP.LOOKUP, { params: { q } }),
     get: (id) => api.get(API_PATHS.MEMBERSHIP.GET(id)),
-    /** body: { plan, phone, name, cars: [{ plate, vehicle_type, holder_name?, member_phone? }], payment_method, note? } */
+    /** body: { plan, phone, name, cars: [{ plate, vehicle_type, car_name?, holder_name?, member_phone? }], payment_method, note? } */
     sell: (body) => api.post(API_PATHS.MEMBERSHIP.SELL, body),
     activate: (id, payment_method) => api.post(API_PATHS.MEMBERSHIP.ACTIVATE(id), { payment_method }),
     renew: (id, payment_method) => api.post(API_PATHS.MEMBERSHIP.RENEW(id), { payment_method }),
     /** kind: regular | vip */
     use: (id, kind, booking_id) => api.post(API_PATHS.MEMBERSHIP.USE(id), { kind, booking_id }),
     undoUse: (useId) => api.post(API_PATHS.MEMBERSHIP.UNDO_USE(useId)),
+    /** body: { holder_name?, car_name?, member_phone? } — member_phone "" stops sharing */
+    update: (id, body) => api.put(API_PATHS.MEMBERSHIP.UPDATE(id), body),
     /** Super Admin only */
     cancel: (id, reason) => api.put(API_PATHS.MEMBERSHIP.CANCEL(id), { reason }),
 };
