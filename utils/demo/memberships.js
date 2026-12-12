@@ -1,11 +1,12 @@
 // Demo: virtual membership cards. Mirrors membershipController / membershipService
 // of the real backend: same routes, response shapes, rules and messages.
 //
-// Tables in the demo db: membership_families, memberships, membership_periods, membership_uses.
+// Tables in the demo db: membership_families, memberships, membership_periods, membership_uses,
+// membership_cancellations, membership_extensions (cancellation policy).
 
 import { route, seeder, httpError, nextId, nowIso, dateOnly } from './core';
 import { SAMPLE_CUSTOMERS, SAMPLE_CARS } from './bookings';
-import { MEMBERSHIP_PLANS, MEMBERSHIP_PAY_METHODS, findPlan, priceFor } from '../membership';
+import { MEMBERSHIP_PLANS, MEMBERSHIP_PAY_METHODS, SEDAN_TYPES, SUV_TYPES, findPlan, priceFor } from '../membership';
 
 const REGULAR_WASH = 'Body Wash – In & Out';
 const VIP_WASH = 'VIP Car Wash';
@@ -38,6 +39,8 @@ function ensure(db) {
   db.memberships ||= [];
   db.membership_periods ||= [];
   db.membership_uses ||= [];
+  db.membership_cancellations ||= [];
+  db.membership_extensions ||= [];
 }
 
 function formatCard(db, m) {
@@ -47,7 +50,7 @@ function formatCard(db, m) {
   const last = periods[periods.length - 1] || null;
   const next = periods.find((p) => p.starts_on > t) || null;
   let state = m.status;
-  if (m.status === 'active') state = current ? 'active' : next ? 'upcoming' : 'expired';
+  if (m.status === 'active') state = m.suspended_at ? 'suspended' : current ? 'active' : next ? 'upcoming' : 'expired';
   const live = db.membership_uses.filter((u) => u.membership_id === m.id && !u.undone_at && current && u.period_id === current.id);
   const vipUsed = live.filter((u) => u.kind === 'vip').length;
   const plan = findPlan(m.plan);
@@ -68,6 +71,9 @@ function formatCard(db, m) {
     periods: periods.map((p) => ({ ...p })),
     note: m.note, user_id: m.user_id, created_by: m.created_by, created_at: m.created_at,
     cancelled_at: m.cancelled_at, cancelled_by: m.cancelled_by, cancel_reason: m.cancel_reason,
+    renew_off: !!m.renew_off, renew_off_at: m.renew_off_at || null,
+    suspended_at: m.suspended_at || null, suspended_by: m.suspended_by || null, suspend_reason: m.suspend_reason || null,
+    cancel_kind: m.cancel_kind || null,
   };
 }
 
@@ -125,6 +131,7 @@ function newCard(db, fields) {
     plate: fields.plate, plate_norm: normalizePlate(fields.plate), vehicle_type: fields.vehicle_type, car_name: fields.car_name || null,
     status: fields.status || 'active', user_id: fields.user_id || null, note: fields.note || null,
     created_by: fields.created_by, created_at: fields.created_at || nowIso(), cancelled_at: null, cancelled_by: null, cancel_reason: null,
+    renew_off: 0, renew_off_at: null, suspended_at: null, suspended_by: null, suspend_reason: null, cancel_kind: null,
   };
   db.memberships.push(m);
   return m;
@@ -138,6 +145,8 @@ seeder(45, (d) => {
   d.memberships = [];
   d.membership_periods = [];
   d.membership_uses = [];
+  d.membership_cancellations = [];
+  d.membership_extensions = [];
   const t = today();
   const sale = (custIndex, plan, daysAgo, extra = {}) => {
     const [name, phone] = SAMPLE_CUSTOMERS[custIndex];
@@ -149,7 +158,9 @@ seeder(45, (d) => {
     for (const kind of extra.uses || []) d.membership_uses.push({ id: nextId('membership_uses'), membership_id: m.id, period_id: p.id, kind, booking_id: null, note: null, created_by: 'staff', created_at: new Date(Date.now() - DAY).toISOString(), undone_at: null, undone_by: null });
     return m;
   };
-  sale(0, 'sedan', 3, { car_name: 'Toyota Camry', uses: ['regular', 'regular'] });                 // Sedan, active
+  const camry = sale(0, 'sedan', 3, { car_name: 'Toyota Camry', uses: ['regular', 'regular'] });  // Sedan, active
+  // the customer asked in the app to cancel it yesterday: 99 less 2 washes x 30 = 39 back
+  d.membership_cancellations.push({ id: nextId('membership_cancellations'), membership_id: camry.id, source: 'app', kind: 'customer', reason: 'Moving to Al Wakrah', requested_at: new Date(Date.now() - DAY).toISOString(), requested_by: 'app', minutes_since_start: 2 * 24 * 60, status: 'pending', rule: 'less_washes', refund_amount: 39, refund_method: null, refund_status: 'none', refund_paid_at: null, refund_paid_by: null, ends_on: null, removed_periods: null, decided_at: null, decided_by: null, decision_note: null });
   sale(1, 'suv', 27, { car_name: 'Toyota Land Cruiser', method: 'Card', uses: ['regular', 'vip', 'regular'] }); // SUV, expiring soon
   const fam = { id: nextId('membership_families'), phone: SAMPLE_CUSTOMERS[2][1], name: SAMPLE_CUSTOMERS[2][0], created_by: 'owner', created_at: nowIso() };
   d.membership_families.push(fam);
@@ -173,7 +184,10 @@ route('GET', '/api/v1/memberships', ({ db, query = {} }) => {
   if (q) list = list.filter((m) => (m.member_no || '').includes(q.toUpperCase()) || (qn && m.plate_norm.includes(qn)) || m.phone.includes(q.replace(/\D/g, '') || '§') || (m.member_phone || '').includes(q.replace(/\D/g, '') || '§') || (m.holder_name || '').toLowerCase().includes(q.toLowerCase()) || (m.car_name || '').toLowerCase().includes(q.toLowerCase()));
   const st = query.state || 'all';
   if (st === 'requested' || st === 'cancelled') list = list.filter((m) => m.status === st);
-  if (st === 'active') list = list.filter((m) => m.status === 'active' && lastEnd(db, m.id) >= t);
+  if (st === 'active') list = list.filter((m) => m.status === 'active' && !m.suspended_at && lastEnd(db, m.id) >= t);
+  if (st === 'cancel_requests') list = list.filter((m) => db.membership_cancellations.some((c) => c.membership_id === m.id && c.status === 'pending'));
+  if (st === 'refunds_due') list = list.filter((m) => db.membership_cancellations.some((c) => c.membership_id === m.id && c.refund_status === 'due'));
+  if (st === 'suspended') list = list.filter((m) => m.status === 'active' && m.suspended_at);
   if (st === 'expiring') list = list.filter((m) => m.status === 'active' && lastEnd(db, m.id) >= t && lastEnd(db, m.id) <= addDays(t, 5));
   if (st === 'expired') list = list.filter((m) => m.status === 'active' && lastEnd(db, m.id) < t);
   const total = list.length;
@@ -187,12 +201,16 @@ route('GET', '/api/v1/membership/summary', ({ db }) => {
   const monthStart = `${t.slice(0, 8)}01`;
   const sold = db.membership_periods.filter((p) => p.created_at.slice(0, 10) >= monthStart);
   return { success: true, data: {
-    active: act.filter((m) => lastEnd(db, m.id) >= t).length,
+    active: act.filter((m) => !m.suspended_at && lastEnd(db, m.id) >= t).length,
     expiring: act.filter((m) => lastEnd(db, m.id) >= t && lastEnd(db, m.id) <= addDays(t, 5)).length,
     expired: act.filter((m) => lastEnd(db, m.id) < t).length,
     requested: db.memberships.filter((m) => m.status === 'requested').length,
     sold_this_month: sold.length,
     sales_this_month: round2(sold.reduce((s, p) => s + Number(p.price), 0)),
+    suspended: act.filter((m) => m.suspended_at).length,
+    cancel_requests: db.membership_cancellations.filter((c) => c.status === 'pending').length,
+    refunds_due: db.membership_cancellations.filter((c) => c.refund_status === 'due').length,
+    refunds_due_amount: round2(db.membership_cancellations.filter((c) => c.refund_status === 'due').reduce((s, c) => s + Number(c.refund_amount), 0)),
   } };
 });
 
@@ -215,7 +233,14 @@ route('GET', '/api/v1/membership/lookup', ({ db, query = {} }) => {
 route('GET', '/api/v1/membership/:id', ({ db, params }) => {
   ensure(db);
   const m = cardOf(db, params.id);
-  return { success: true, data: { ...formatCard(db, m), uses: db.membership_uses.filter((u) => u.membership_id === m.id).slice().reverse() } };
+  const alone = m.plan === 'family' && m.status === 'active' && familyOthers(db, m) < 1;
+  return { success: true, data: {
+    ...formatCard(db, m),
+    uses: db.membership_uses.filter((u) => u.membership_id === m.id).slice().reverse(),
+    cancellations: db.membership_cancellations.filter((c) => c.membership_id === m.id).sort((a, b) => b.id - a.id),
+    family_alone: alone,
+    individual_price: alone ? priceFor(findPlan(sizeOf(m.vehicle_type)), m.vehicle_type) : null,
+  } };
 });
 
 route('POST', '/api/v1/membership/sell', ({ db, body = {}, user }) => {
@@ -265,6 +290,9 @@ route('POST', '/api/v1/membership/renew/:id', ({ db, params, body = {}, user }) 
   payMethodOk(body.payment_method);
   const m = cardOf(db, params.id);
   if (m.status !== 'active') throw bad('Only an active or expired card can be renewed', 409);
+  if (m.suspended_at) throw bad('This card is suspended. Lift the suspension first.', 409);
+  // the last car of a Family card goes to the single-car price
+  if (m.plan === 'family' && familyOthers(db, m) < 1) { m.plan = sizeOf(m.vehicle_type); m.family_id = null; }
   const plan = findPlan(m.plan);
   const price = priceFor(plan, m.vehicle_type);
   const t = today();
@@ -273,6 +301,8 @@ route('POST', '/api/v1/membership/renew/:id', ({ db, params, body = {}, user }) 
   if (daysBetween(t, starts_on) > 31) throw bad('This card is already paid for the next month', 409);
   if (body.payment_method === 'Wallet') chargeWallet(db, m.phone, price, `Membership ${m.member_no} renewal`, actorOf(user));
   addPeriod(db, m, { kind: 'renewal', starts_on, price, payment_method: body.payment_method, vip_allowed: plan.vip_washes }, actorOf(user));
+  m.renew_off = 0;
+  m.renew_off_at = null;
   const card = formatCard(db, m);
   return { success: true, message: `Card ${m.member_no} renewed until ${new Date(`${card.valid_until}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`, data: card };
 });
@@ -320,11 +350,271 @@ route('PUT', '/api/v1/membership/:id', ({ db, params, body = {} }) => {
   return { success: true, message: 'Card details saved', data: formatCard(db, m) };
 });
 
-route('PUT', '/api/v1/membership/cancel/:id', ({ db, params, body = {}, user }) => {
-  ensure(db);
+// ── cancellation policy (backend membershipCancelService.js) ──
+// 48 h and no wash: full refund. 7 days: paid less washes at the walk-in price.
+// Later: no refund, card runs to its end date without renewal. A month paid in
+// advance is always refunded. Misuse: no refund. Magic Track's own reason: unused days back.
+const POLICY = { FULL_REFUND_HOURS: 48, REFUND_DAYS: 7, PAY_BACK_DAYS: 14, INTERRUPTION_DAYS: 2 };
+const WALK_IN_PRICE = { regular: { Sedan: 30, Crossover: 35, SUV: 35, '7-Seater': 40, 'GMC / Large SUV': 40 }, vip: null };
+const CANCEL_KINDS = { customer: 'Customer asked', misuse: 'Misuse by the member', other: 'Ended by Magic Track' };
+const sizeOf = (type) => (SEDAN_TYPES.includes(type) ? 'sedan' : SUV_TYPES.includes(type) ? 'suv' : null);
+const dayText = (ymd) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const qar = (n) => `QAR ${round2(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 'es'}`;
+const requireSuper = (user) => {
   if (user && String(user.role || '').trim().toLowerCase() !== 'super_admin') throw httpError(403, 'This endpoint requires one of: super_admin', { error: 'forbidden' });
+};
+const readNote = (raw) => String(raw ?? '').trim().replace(/\s+/g, ' ').slice(0, 255) || null;
+
+/** Other cards of the same family that are live and will renew. */
+function familyOthers(db, m) {
+  if (!m.family_id) return 0;
+  return db.memberships.filter((x) => x.family_id === m.family_id && x.id !== m.id && x.status === 'active' && !x.renew_off).length;
+}
+
+function walkIn(kind, vehicleType) {
+  const regular = WALK_IN_PRICE.regular[vehicleType] ?? (sizeOf(vehicleType) === 'sedan' ? 30 : 35);
+  return kind === 'regular' ? regular : WALK_IN_PRICE.vip?.[vehicleType] ?? regular;
+}
+
+function quote(db, m, { kind = 'customer', minutes = null } = {}) {
+  const t = today();
+  const periods = db.membership_periods.filter((p) => p.membership_id === m.id).sort((a, b) => (a.starts_on < b.starts_on ? -1 : 1));
+  const current = periods.find((p) => p.starts_on <= t && t <= p.ends_on) || null;
+  const future = periods.filter((p) => p.starts_on > t);
+  const futureRefund = round2(future.reduce((s, p) => s + Number(p.price), 0));
+  const last = periods[periods.length - 1] || null;
+  const out = {
+    kind, rule: '', refund: 0, max_refund: 0, ends_now: true, ends_on: t,
+    paid: current ? round2(current.price) : 0, used: { regular: 0, vip: 0 }, walk_in_cost: 0, vip_price_missing: false,
+    minutes_since_start: null, future_periods: future.map((p) => p.id), future_refund: futureRefund,
+    original_method: (current || future[0] || last)?.payment_method || null, explain: '',
+  };
+  if (m.status === 'requested') return { ...out, rule: 'not_paid', explain: 'Not paid yet, so nothing to refund.' };
+  if (current) {
+    for (const u of db.membership_uses) if (u.period_id === current.id && !u.undone_at) out.used[u.kind] += 1;
+    out.walk_in_cost = round2(out.used.regular * walkIn('regular', m.vehicle_type) + out.used.vip * walkIn('vip', m.vehicle_type));
+    out.vip_price_missing = out.used.vip > 0;
+    const sincePaid = Math.floor((Date.now() - Date.parse(current.created_at)) / 60000);
+    const sinceDay = Math.floor((Date.now() - Date.parse(`${current.starts_on}T00:00:00+03:00`)) / 60000);
+    out.minutes_since_start = minutes ?? Math.max(0, Math.min(sincePaid, sinceDay));
+  }
+  const washes = out.used.regular + out.used.vip;
+  const usedText = `${plural(washes, 'wash')} used (${qar(out.walk_in_cost)} at the walk-in price)`;
+  const plus = futureRefund ? ` Plus ${qar(futureRefund)} for the month already paid that hasn't started.` : '';
+  if (kind === 'misuse') Object.assign(out, { rule: 'misuse', refund: 0, explain: 'Cancelled for misuse: no refund.' });
+  else if (kind === 'other') {
+    const unused = current ? Math.max(0, daysBetween(t, current.ends_on)) : 0;
+    const length = current ? daysBetween(current.starts_on, current.ends_on) + 1 : 1;
+    const part = current ? round2((Number(current.price) * unused) / length) : 0;
+    Object.assign(out, { rule: 'pro_rata', refund: round2(part + futureRefund), explain: `Ended by Magic Track: ${unused} unused day${unused === 1 ? '' : 's'} refunded (${qar(part)}).${plus}` });
+  } else if (!current) {
+    Object.assign(out, future.length
+      ? { rule: 'not_started', refund: futureRefund, explain: `The card hasn't started yet: full refund of ${qar(futureRefund)}.` }
+      : { rule: 'ended', refund: 0, explain: 'The card has already ended: nothing to refund.' });
+  } else if (out.minutes_since_start <= POLICY.FULL_REFUND_HOURS * 60 && washes === 0) {
+    Object.assign(out, { rule: 'full', refund: round2(out.paid + futureRefund), explain: `Cancelled within ${POLICY.FULL_REFUND_HOURS} hours with no wash used: full refund of ${qar(out.paid)}.${plus}` });
+  } else if (out.minutes_since_start <= POLICY.REFUND_DAYS * 24 * 60) {
+    const back = Math.max(0, round2(out.paid - out.walk_in_cost));
+    Object.assign(out, {
+      rule: 'less_washes', refund: round2(back + futureRefund),
+      explain: back ? `Cancelled within ${POLICY.REFUND_DAYS} days: ${qar(out.paid)} paid less ${usedText} = ${qar(back)}.${plus}`
+        : `Cancelled within ${POLICY.REFUND_DAYS} days, but the ${usedText} cost more than the ${qar(out.paid)} paid: no refund, nothing extra to pay.${plus}`,
+    });
+  } else {
+    Object.assign(out, {
+      rule: 'none', refund: futureRefund, ends_now: false, ends_on: current.ends_on,
+      explain: `More than ${POLICY.REFUND_DAYS} days since the card started: no refund. It stays active until ${dayText(current.ends_on)} and won't renew.${plus}`,
+    });
+  }
+  out.max_refund = round2((out.ends_now && current ? out.paid : 0) + futureRefund);
+  if (out.rule === 'misuse') out.max_refund = round2(out.paid + futureRefund);
+  return out;
+}
+
+function readRefund(q, { refund_amount, refund_method }) {
+  const amount = refund_amount === undefined || refund_amount === null || refund_amount === '' ? q.refund : round2(refund_amount);
+  if (!(amount >= 0)) throw bad('Enter a refund amount of 0 or more');
+  if (amount > q.max_refund) throw bad(`The refund can't be more than ${qar(q.max_refund)}, the amount paid`);
+  const method = refund_method || (MEMBERSHIP_PAY_METHODS.includes(q.original_method) ? q.original_method : 'Cash');
+  if (amount > 0 && !MEMBERSHIP_PAY_METHODS.includes(method)) throw bad(`Refund by ${MEMBERSHIP_PAY_METHODS.join(', ')}`);
+  return { amount, method };
+}
+
+function creditWallet(db, m, amount, actor) {
+  db.wallets ||= [];
+  db.wallet_transactions ||= [];
+  let w = db.wallets.find((x) => x.phone === m.phone);
+  if (!w) { w = { id: nextId('wallets'), phone: m.phone, name: m.holder_name, balance: 0, created_at: nowIso(), updated_at: nowIso() }; db.wallets.push(w); }
+  w.balance = round2(Number(w.balance) + amount);
+  w.updated_at = nowIso();
+  db.wallet_transactions.push({ id: nextId('wallet_transactions'), wallet_id: w.id, type: 'credit', amount: round2(amount), balance_after: w.balance, payment_method: null, booking_id: null, note: `Membership ${m.member_no || m.plate} refund`, created_by: actor, created_at: nowIso() });
+}
+
+/** Ends the card (or turns renewal off), refunds, and records the decision. */
+function apply(db, m, q, c, { kind, reason, amount, method, paidNow }, actor) {
+  if (q.ends_now) Object.assign(m, { status: 'cancelled', cancelled_at: nowIso(), cancelled_by: actor, cancel_reason: reason || CANCEL_KINDS[kind], cancel_kind: kind });
+  else Object.assign(m, { renew_off: 1, renew_off_at: nowIso() });
+  let removed = null;
+  if (q.future_periods.length) {
+    removed = JSON.stringify(db.membership_periods.filter((p) => q.future_periods.includes(p.id)).map((p) => ({ id: p.id, price: p.price, payment_method: p.payment_method })));
+    db.membership_periods = db.membership_periods.filter((p) => !q.future_periods.includes(p.id));
+  }
+  let refundStatus = 'none';
+  if (amount > 0) {
+    if (method === 'Wallet') { creditWallet(db, m, amount, actor); refundStatus = 'paid'; } else refundStatus = paidNow ? 'paid' : 'due';
+  }
+  Object.assign(c, {
+    status: 'approved', kind, rule: q.rule, refund_amount: amount, refund_method: amount > 0 ? method : null, refund_status: refundStatus,
+    refund_paid_at: refundStatus === 'paid' ? nowIso() : null, refund_paid_by: refundStatus === 'paid' ? actor : null,
+    ends_on: q.ends_on, removed_periods: removed, decided_at: nowIso(), decided_by: actor,
+  });
+  return refundStatus;
+}
+
+const cancelMessage = (m, q) => (q.ends_now ? `Card ${m.member_no || m.plate} cancelled` : `Card ${m.member_no} ends on ${dayText(q.ends_on)} and won't renew`);
+
+route('GET', '/api/v1/membership-policy/staff', () => ({ success: true, data: { ...POLICY, kinds: CANCEL_KINDS, walk_in: WALK_IN_PRICE } }));
+
+route('GET', '/api/v1/membership/cancel-preview/:id', ({ db, params, query = {} }) => {
+  ensure(db);
+  const kind = String(query.kind || 'customer');
+  if (!CANCEL_KINDS[kind]) throw bad('Unknown kind of cancellation');
   const m = cardOf(db, params.id);
   if (m.status === 'cancelled') throw bad('This card is already cancelled', 409);
-  Object.assign(m, { status: 'cancelled', cancelled_at: nowIso(), cancelled_by: actorOf(user), cancel_reason: String(body.reason || '').trim() || null });
-  return { success: true, message: `Card ${m.member_no || m.plate} cancelled`, data: formatCard(db, m) };
+  const pending = db.membership_cancellations.find((c) => c.membership_id === m.id && c.status === 'pending');
+  return { success: true, data: quote(db, m, { kind, minutes: kind === 'customer' ? pending?.minutes_since_start ?? null : null }) };
+});
+
+route('PUT', '/api/v1/membership/cancel/:id', ({ db, params, body = {}, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const kind = body.kind || 'customer';
+  const reason = readNote(body.reason);
+  if (!CANCEL_KINDS[kind]) throw bad('Choose why the card is cancelled');
+  if (kind !== 'customer' && !reason) throw bad('Write the reason. The member is told it and may reply.');
+  const m = cardOf(db, params.id);
+  if (m.status === 'cancelled') throw bad('This card is already cancelled', 409);
+  const open = db.membership_cancellations.find((c) => c.membership_id === m.id && c.status === 'pending');
+  const q = quote(db, m, { kind, minutes: kind === 'customer' ? open?.minutes_since_start ?? null : null });
+  const { amount, method } = readRefund(q, body);
+  let c = open;
+  if (c) c.reason = reason || c.reason;
+  else {
+    c = { id: nextId('membership_cancellations'), membership_id: m.id, source: 'staff', kind, reason, requested_at: nowIso(), requested_by: actorOf(user), minutes_since_start: q.minutes_since_start, status: 'pending', rule: null, refund_amount: 0, refund_method: null, refund_status: 'none', refund_paid_at: null, refund_paid_by: null, ends_on: null, removed_periods: null, decided_at: null, decided_by: null, decision_note: null };
+    db.membership_cancellations.push(c);
+  }
+  const status = apply(db, m, q, c, { kind, reason, amount, method, paidNow: !!body.paid_now }, actorOf(user));
+  return { success: true, message: cancelMessage(m, q), data: formatCard(db, m), refund: { amount, method, status } };
+});
+
+const cancellationOf = (db, id) => {
+  const c = db.membership_cancellations.find((x) => x.id === Number(id));
+  if (!c) throw bad('Cancellation request not found', 404);
+  return c;
+};
+
+route('POST', '/api/v1/membership/cancellation/:id/approve', ({ db, params, body = {}, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const c = cancellationOf(db, params.id);
+  if (c.status !== 'pending') throw bad(`This request is already ${c.status}`, 409);
+  const m = cardOf(db, c.membership_id);
+  const q = quote(db, m, { minutes: c.minutes_since_start });
+  const { amount, method } = readRefund(q, body);
+  const status = apply(db, m, q, c, { kind: 'customer', reason: c.reason, amount, method, paidNow: !!body.paid_now }, actorOf(user));
+  if (readNote(body.note)) c.decision_note = readNote(body.note);
+  return { success: true, message: cancelMessage(m, q), data: formatCard(db, m), refund: { amount, method, status } };
+});
+
+route('POST', '/api/v1/membership/cancellation/:id/decline', ({ db, params, body = {}, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const note = readNote(body.note);
+  if (!note) throw bad('Write why the request is declined. The member is told.');
+  const c = cancellationOf(db, params.id);
+  if (c.status !== 'pending') throw bad(`This request is already ${c.status}`, 409);
+  Object.assign(c, { status: 'declined', decided_at: nowIso(), decided_by: actorOf(user), decision_note: note });
+  return { success: true, message: 'Request declined', data: formatCard(db, cardOf(db, c.membership_id)) };
+});
+
+route('POST', '/api/v1/membership/cancellation/:id/refund-paid', ({ db, params, user }) => {
+  ensure(db);
+  const c = cancellationOf(db, params.id);
+  if (c.refund_status !== 'due') throw bad('No refund is waiting on this cancellation', 409);
+  Object.assign(c, { refund_status: 'paid', refund_paid_at: nowIso(), refund_paid_by: actorOf(user) });
+  return { success: true, message: 'Refund marked as paid', data: formatCard(db, cardOf(db, c.membership_id)) };
+});
+
+route('PUT', '/api/v1/membership/renewal/:id', ({ db, params, body = {} }) => {
+  ensure(db);
+  const on = body.on === true || body.on === 'true';
+  const m = cardOf(db, params.id);
+  if (m.status !== 'active') throw bad('Only an active card can change renewal', 409);
+  if (on && db.membership_cancellations.some((c) => c.membership_id === m.id && c.status === 'approved')) throw bad('This card was cancelled and ends on its end date. Renew it at the branch to go on.', 409);
+  Object.assign(m, { renew_off: on ? 0 : 1, renew_off_at: on ? null : nowIso() });
+  const card = formatCard(db, m);
+  return { success: true, message: on ? 'Renewal is on' : `Renewal is off. The card ends on ${dayText(card.valid_until)}`, data: card };
+});
+
+route('PUT', '/api/v1/membership/car/:id', ({ db, params, body = {} }) => {
+  ensure(db);
+  const m = cardOf(db, params.id);
+  if (!['active', 'requested'].includes(m.status)) throw bad('Only a live card can move to another car', 409);
+  const plate = String(body.plate || '').trim().toUpperCase().slice(0, 30);
+  const norm = normalizePlate(plate);
+  if (!norm) throw bad('Enter the new plate number');
+  const type = body.vehicle_type || m.vehicle_type;
+  if (!sizeOf(type)) throw bad('Choose the car type');
+  const taken = plateTaken(db, norm, m.id);
+  if (taken) throw bad(`Plate ${plate} already has card ${taken.member_no || '(requested)'}`, 409);
+  const plan = m.plan === 'family' ? 'family' : sizeOf(type);
+  const before = priceFor(findPlan(m.plan), m.vehicle_type);
+  const after = priceFor(findPlan(plan), type);
+  Object.assign(m, { plate, plate_norm: norm, vehicle_type: type, plan });
+  const note = before !== after ? ` From the next renewal the price is QAR ${after} a month (was QAR ${before}).` : '';
+  return { success: true, message: `Card moved to ${plate}.${note}`, data: formatCard(db, m) };
+});
+
+route('POST', '/api/v1/membership/suspend/:id', ({ db, params, body = {}, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const reason = readNote(body.reason);
+  if (!reason) throw bad('Write the reason. The member is told it and may reply.');
+  const m = cardOf(db, params.id);
+  if (m.status !== 'active') throw bad('Only an active card can be suspended', 409);
+  if (m.suspended_at) throw bad('This card is already suspended', 409);
+  Object.assign(m, { suspended_at: nowIso(), suspended_by: actorOf(user), suspend_reason: reason });
+  return { success: true, message: `Card ${m.member_no} suspended`, data: formatCard(db, m) };
+});
+
+route('POST', '/api/v1/membership/unsuspend/:id', ({ db, params, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const m = cardOf(db, params.id);
+  if (!m.suspended_at) throw bad('This card is not suspended', 409);
+  Object.assign(m, { suspended_at: null, suspended_by: null, suspend_reason: null });
+  return { success: true, message: `Card ${m.member_no} works again`, data: formatCard(db, m) };
+});
+
+route('GET', '/api/v1/membership-extensions', ({ db }) => {
+  ensure(db);
+  return { success: true, data: db.membership_extensions.slice().sort((a, b) => b.id - a.id).slice(0, 20) };
+});
+
+route('POST', '/api/v1/membership-extensions', ({ db, body = {}, user }) => {
+  ensure(db);
+  requireSuper(user);
+  const n = Number.parseInt(body.days, 10);
+  if (!(n >= 1 && n <= 60)) throw bad('Add between 1 and 60 days');
+  const reason = readNote(body.reason);
+  if (!reason) throw bad('Write why washing stopped');
+  const t = today();
+  const current = db.membership_periods.filter((p) => p.starts_on <= t && p.ends_on >= t && db.memberships.some((m) => m.id === p.membership_id && m.status === 'active'));
+  for (const p of current) {
+    for (const f of db.membership_periods.filter((x) => x.membership_id === p.membership_id && x.starts_on > t)) { f.starts_on = addDays(f.starts_on, n); f.ends_on = addDays(f.ends_on, n); }
+    p.ends_on = addDays(p.ends_on, n);
+  }
+  db.membership_extensions.push({ id: nextId('membership_extensions'), days: n, reason, cards: current.length, created_by: actorOf(user), created_at: nowIso() });
+  return { success: true, message: `${n} day${n === 1 ? '' : 's'} added to ${current.length} active card${current.length === 1 ? '' : 's'}`, data: { cards: current.length, days: n, until_example: addDays(t, n) } };
 });

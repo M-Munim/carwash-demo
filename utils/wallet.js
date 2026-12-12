@@ -10,6 +10,7 @@ export const TXN_META = {
   payment: { label: 'Paid for an order' },
   reversal: { label: 'Order payment returned' },
   refund: { label: 'Refunded to customer' },
+  credit: { label: 'Membership refund' },
 };
 
 /** "QAR 1,250" or "QAR 12.50" */

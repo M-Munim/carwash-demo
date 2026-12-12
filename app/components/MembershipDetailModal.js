@@ -1,31 +1,29 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { X, CreditCard, Loader2, AlertCircle, Droplets, Crown, RefreshCw, Ban, Undo2, CheckCircle2, Pencil } from 'lucide-react';
+import { X, CreditCard, Loader2, AlertCircle, Droplets, Crown, RefreshCw, Undo2, CheckCircle2, Pencil } from 'lucide-react';
 import { useFocusTrap } from '@/app/hooks/useFocusTrap';
-import { useAuth } from '../contexts/AuthContext';
 import { membershipService } from '../../utils/axiosInstance';
 import { MEMBERSHIP_PAY_METHODS, STATE_META, dayText, qar } from '../../utils/membership';
 import MembershipCard from './MembershipCard';
+import MembershipCancelPanel from './MembershipCancelPanel';
 
 const whenText = (v) => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 
 /**
  * One membership card: the card itself, free washes left, and what staff do
- * with it (record a free / VIP wash, renew, activate an app request, cancel).
+ * with it (record a free / VIP wash, renew, activate an app request) and the
+ * cancellation policy tools (MembershipCancelPanel).
  * `onChanged(message)` reloads the list behind.
  */
 export default function MembershipDetailModal({ id, onClose, onChanged }) {
   const modalRef = useFocusTrap(true, onClose);
-  const { hasPermission } = useAuth();
   const [card, setCard] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [method, setMethod] = useState('Cash');
-  const [cancelling, setCancelling] = useState(false);
-  const [reason, setReason] = useState('');
   const [editing, setEditing] = useState(null); // { holder_name, car_name, member_phone } while editing
 
   const load = useCallback(async () => {
@@ -146,6 +144,15 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
                 </form>
               )}
 
+              {card.cancellations?.some((c) => c.status === 'pending') && (
+                <button type="button" onClick={() => document.getElementById('cancel-request')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100">
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="flex-1">The customer asked to cancel this card.</span>
+                  <span className="font-semibold underline">Review the request</span>
+                </button>
+              )}
+
               {done && <div className="flex items-center gap-2 px-3 py-2 text-sm bg-green-50 border border-green-200 text-green-800" role="status"><CheckCircle2 className="w-4 h-4" aria-hidden="true" />{done}</div>}
               {error && <div className="flex items-start gap-2 px-3 py-2 text-sm bg-red-50 border border-red-200 text-red-700" role="alert"><AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />{error}</div>}
 
@@ -165,7 +172,7 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
                 </section>
               )}
 
-              {card.state !== 'cancelled' && (
+              {card.state !== 'cancelled' && card.state !== 'suspended' && (
                 <section className="border border-gray-200 p-4">
                   <h3 className="text-sm font-semibold text-gray-900 mb-1">{card.state === 'requested' ? 'Customer is paying now' : 'Renew for 1 more month'}</h3>
                   <p className="text-xs text-gray-500 mb-2">
@@ -222,23 +229,7 @@ export default function MembershipDetailModal({ id, onClose, onChanged }) {
                 ) : <p className="text-sm text-gray-500">No washes yet.</p>}
               </section>
 
-              {hasPermission('canCancelMembership') && card.state !== 'cancelled' && (
-                <section className="border-t border-gray-100 pt-4">
-                  {!cancelling ? (
-                    <button type="button" onClick={() => setCancelling(true)} className="flex items-center gap-1.5 text-sm font-medium text-red-600 hover:text-red-700"><Ban className="w-4 h-4" aria-hidden="true" /> Cancel this card</button>
-                  ) : (
-                    <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
-                      <div className="flex-1">
-                        <label htmlFor="cancel-reason">Why is it cancelled?</label>
-                        <input id="cancel-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={255} placeholder="e.g. Customer sold the car" />
-                      </div>
-                      <button type="button" disabled={!reason.trim() || !!busy} onClick={() => run('cancel', () => membershipService.cancel(card.id, reason.trim())).then((ok) => { if (ok) { setCancelling(false); setEditing(null); } })}
-                        className="px-4 py-2 text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">Cancel card</button>
-                      <button type="button" onClick={() => setCancelling(false)} className="px-4 py-2 text-sm font-medium border border-gray-300 text-gray-700">Keep it</button>
-                    </div>
-                  )}
-                </section>
-              )}
+              <MembershipCancelPanel card={card} busy={busy} run={run} />
             </>
           )}
         </div>

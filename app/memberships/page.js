@@ -1,13 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CreditCard, Plus, RefreshCw, Search, ScanLine, AlertCircle, Loader2, Camera } from 'lucide-react';
+import { CreditCard, Plus, RefreshCw, Search, ScanLine, AlertCircle, Loader2, Camera, CalendarPlus } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import Header from '../components/Header';
 import Toast from '../components/Toast';
 import MembershipSellModal from '../components/MembershipSellModal';
 import MembershipDetailModal from '../components/MembershipDetailModal';
 import QrCameraScanner from '../components/QrCameraScanner';
+import MembershipExtendModal from '../components/MembershipExtendModal';
+import { useAuth } from '../contexts/AuthContext';
 import { membershipService } from '../../utils/axiosInstance';
 import { STATE_META, dayText, qar } from '../../utils/membership';
 
@@ -24,6 +26,9 @@ const FILTERS = [
   { key: 'expiring', label: 'Expiring in 5 days' },
   { key: 'expired', label: 'Expired' },
   { key: 'requested', label: 'Requested in app' },
+  { key: 'cancel_requests', label: 'Cancel requests' },
+  { key: 'refunds_due', label: 'Refunds due' },
+  { key: 'suspended', label: 'Suspended' },
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
@@ -44,7 +49,9 @@ export default function MembershipsPage() {
   const [scanning, setScanning] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [extending, setExtending] = useState(false);
   const scanBox = useRef(null);
+  const { hasPermission } = useAuth();
 
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
 
@@ -108,6 +115,8 @@ export default function MembershipsPage() {
     { key: 'expiring', label: 'Expiring in 5 days', value: summary?.expiring },
     { key: 'expired', label: 'Expired', value: summary?.expired },
     { key: 'requested', label: 'Requested in app', value: summary?.requested },
+    { key: 'cancel_requests', label: 'Cancel requests', value: summary?.cancel_requests, alert: summary?.cancel_requests > 0 },
+    { key: 'refunds_due', label: 'Refunds due', value: summary?.refunds_due, sub: summary?.refunds_due ? qar(summary.refunds_due_amount) : null, alert: summary?.refunds_due > 0 },
   ];
 
   return (
@@ -143,15 +152,16 @@ export default function MembershipsPage() {
             </div>
           </form>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
             {tiles.map((t) => (
               <button key={t.key} type="button" onClick={() => { setFilter(filter === t.key ? 'all' : t.key); setPage(1); }} aria-pressed={filter === t.key}
-                className={`border px-4 py-3.5 text-left transition-colors ${filter === t.key ? 'border-[var(--primary)] bg-[var(--primary)]/5' : 'bg-white border-gray-200 hover:border-gray-300'}`}>
+                className={`border px-4 py-3.5 text-left transition-colors ${filter === t.key ? 'border-[var(--primary)] bg-[var(--primary)]/5' : t.alert ? 'bg-amber-50 border-amber-300 hover:border-amber-400' : 'bg-white border-gray-200 hover:border-gray-300'}`}>
                 <div className="text-xs font-semibold text-gray-500">{t.label}</div>
                 <div className="text-2xl font-extrabold mt-1 tabular-nums text-gray-900">{t.value ?? '–'}</div>
+                {t.sub && <div className="text-[11px] text-gray-600">{t.sub}</div>}
               </button>
             ))}
-            <div className="border px-4 py-3.5 bg-[var(--primary)] text-white border-[var(--primary)] col-span-2 md:col-span-1">
+            <div className="border px-4 py-3.5 bg-[var(--primary)] text-white border-[var(--primary)] md:col-span-1">
               <div className="text-xs font-semibold text-white/85">Sold this month</div>
               <div className="text-2xl font-extrabold mt-1 tabular-nums">{qar(summary?.sales_this_month)}</div>
               <div className="text-[11px] text-white/80">{summary?.sold_this_month ?? 0} {summary?.sold_this_month === 1 ? 'month' : 'months'} paid</div>
@@ -169,7 +179,12 @@ export default function MembershipsPage() {
                   <p className="text-xs text-gray-500">Sedan 99 · SUV 149 · Family 80 / 120 per car. Unlimited regular wash + 2 VIP washes a month.</p>
                 </div>
               </div>
-              <div className="flex gap-2 self-start sm:self-auto">
+              <div className="flex flex-wrap gap-2 self-start sm:self-auto">
+                {hasPermission('canCancelMembership') && (
+                  <button onClick={() => setExtending(true)} title="Service stopped for more than 2 days: add the lost days to every active card" className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                    <CalendarPlus className="w-3.5 h-3.5" aria-hidden="true" /> Add days to all
+                  </button>
+                )}
                 <button onClick={load} disabled={loading} className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Refresh
                 </button>
@@ -271,6 +286,12 @@ export default function MembershipsPage() {
         />
       )}
       {openId && <MembershipDetailModal id={openId} onClose={() => { setOpenId(null); scanBox.current?.focus(); }} onChanged={() => load()} />}
+      {extending && (
+        <MembershipExtendModal
+          onClose={() => setExtending(false)}
+          onDone={(message) => { setExtending(false); setToast({ message, type: 'success' }); load(); }}
+        />
+      )}
       {cameraOpen && <QrCameraScanner onResult={onCameraResult} onClose={() => setCameraOpen(false)} title="Scan membership card" />}
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
     </div>

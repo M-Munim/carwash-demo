@@ -30,6 +30,7 @@ export const STATE_META = {
   upcoming: { label: 'Starts later', pill: 'bg-blue-100 text-blue-700' },
   expired: { label: 'Expired', pill: 'bg-red-100 text-red-700' },
   requested: { label: 'Requested in app', pill: 'bg-amber-100 text-amber-800' },
+  suspended: { label: 'Suspended', pill: 'bg-orange-100 text-orange-800' },
   cancelled: { label: 'Cancelled', pill: 'bg-gray-100 text-gray-600' },
 };
 
@@ -37,5 +38,24 @@ export const STATE_META = {
 export const dayText = (ymd) => (ymd
   ? new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   : '—');
+
+/** Cancellation policy (backend config/membershipPolicy.js): who ends the card and why. */
+export const CANCEL_KINDS = {
+  customer: { label: 'Customer asked', hint: 'Refund by the policy: full within 48 hours with no wash used, less the washes used within 7 days, none after.' },
+  misuse: { label: 'Misuse by the member', hint: 'No refund. Write the reason: the member is told it.' },
+  other: { label: 'Magic Track ends it (other reason)', hint: 'Unused days are refunded.' },
+};
+
+/** What each policy rule means, in one line. */
+export const CANCEL_RULES = {
+  full: 'Full refund (within 48 hours, no wash used)',
+  less_washes: 'Paid less the washes used, at the walk-in price (within 7 days)',
+  none: 'No refund (after 7 days): stays active to its end date, no renewal',
+  not_started: 'Not started yet: full refund',
+  ended: 'Already ended: nothing to refund',
+  not_paid: 'Not paid: nothing to refund',
+  misuse: 'Misuse: no refund',
+  pro_rata: 'Ended by Magic Track: unused days refunded',
+};
 
 export const qar = (n) => `QAR ${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;

@@ -179,6 +179,17 @@ export const API_PATHS = {
         UNDO_USE: (id) => `/api/v1/membership/undo-use/${id}`,
         UPDATE: (id) => `/api/v1/membership/${id}`,
         CANCEL: (id) => `/api/v1/membership/cancel/${id}`,
+        // cancellation policy
+        POLICY: "/api/v1/membership-policy/staff",
+        CANCEL_PREVIEW: (id) => `/api/v1/membership/cancel-preview/${id}`,
+        APPROVE_CANCEL: (cancellationId) => `/api/v1/membership/cancellation/${cancellationId}/approve`,
+        DECLINE_CANCEL: (cancellationId) => `/api/v1/membership/cancellation/${cancellationId}/decline`,
+        REFUND_PAID: (cancellationId) => `/api/v1/membership/cancellation/${cancellationId}/refund-paid`,
+        RENEWAL: (id) => `/api/v1/membership/renewal/${id}`,
+        CHANGE_CAR: (id) => `/api/v1/membership/car/${id}`,
+        SUSPEND: (id) => `/api/v1/membership/suspend/${id}`,
+        UNSUSPEND: (id) => `/api/v1/membership/unsuspend/${id}`,
+        EXTENSIONS: "/api/v1/membership-extensions",
     },
 
     // Job cards: the work order for one visit

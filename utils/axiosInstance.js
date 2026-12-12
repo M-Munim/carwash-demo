@@ -366,8 +366,29 @@ export const membershipService = {
     undoUse: (useId) => api.post(API_PATHS.MEMBERSHIP.UNDO_USE(useId)),
     /** body: { holder_name?, car_name?, member_phone? } — member_phone "" stops sharing */
     update: (id, body) => api.put(API_PATHS.MEMBERSHIP.UPDATE(id), body),
-    /** Super Admin only */
-    cancel: (id, reason) => api.put(API_PATHS.MEMBERSHIP.CANCEL(id), { reason }),
+    /**
+     * Super Admin only. body: { kind: customer|misuse|other, reason,
+     * refund_amount?, refund_method?: original|Wallet, paid_now? }
+     */
+    cancel: (id, body) => api.put(API_PATHS.MEMBERSHIP.CANCEL(id), body),
+    /** The policy's numbers: refund hours / days, walk-in prices */
+    policy: () => api.get(API_PATHS.MEMBERSHIP.POLICY),
+    /** kind: customer | misuse | other → the rule, refund and end date if cancelled now */
+    cancelPreview: (id, kind) => api.get(API_PATHS.MEMBERSHIP.CANCEL_PREVIEW(id), { params: { kind } }),
+    /** Super Admin: confirm a request from the app. body: { refund_amount?, refund_method?, paid_now?, note? } */
+    approveCancel: (cancellationId, body) => api.post(API_PATHS.MEMBERSHIP.APPROVE_CANCEL(cancellationId), body),
+    /** Super Admin: the note is sent to the member */
+    declineCancel: (cancellationId, note) => api.post(API_PATHS.MEMBERSHIP.DECLINE_CANCEL(cancellationId), { note }),
+    refundPaid: (cancellationId) => api.post(API_PATHS.MEMBERSHIP.REFUND_PAID(cancellationId)),
+    renewal: (id, on) => api.put(API_PATHS.MEMBERSHIP.RENEWAL(id), { on }),
+    /** Car sold or changed: move the card to the new plate */
+    changeCar: (id, plate, vehicle_type) => api.put(API_PATHS.MEMBERSHIP.CHANGE_CAR(id), { plate, vehicle_type }),
+    /** Super Admin */
+    suspend: (id, reason) => api.post(API_PATHS.MEMBERSHIP.SUSPEND(id), { reason }),
+    unsuspend: (id) => api.post(API_PATHS.MEMBERSHIP.UNSUSPEND(id)),
+    extensions: () => api.get(API_PATHS.MEMBERSHIP.EXTENSIONS),
+    /** Super Admin: service stopped more than 2 days in a row → add days to every active card */
+    extendAll: (days, reason) => api.post(API_PATHS.MEMBERSHIP.EXTENSIONS, { days, reason }),
 };
 
 // ---------- CUSTOMER WALLET ----------
