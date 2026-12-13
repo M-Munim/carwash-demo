@@ -132,6 +132,7 @@ export default function Sidebar({ isOpen, toggleSidebar }) {
             <div className="text-[11px] text-gray-500 text-center">
               WashDesk v1.0 · Demo
             </div>
+            <div className="mt-0.5 text-[10px] text-gray-600 text-center">Powered by One Bridge Technologies</div>
           </div>
         </div>
       </aside>

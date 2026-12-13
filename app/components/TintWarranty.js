@@ -212,6 +212,7 @@ export function printWarranty(job) {
   <p>I confirm that the service has been completed to my satisfaction and I have received the warranty information.</p>
   <div class="sig"><div>Customer Signature</div><div>Authorized Representative</div></div>
   <div class="sig" style="margin-top:8mm"><div>Date: ${esc(cardDate(installed))}</div><div>Date: ${esc(cardDate(installed))}</div></div>
+  <p style="text-align:center;font-size:7.5pt;color:#777;margin:5mm 0 0">Powered by One Bridge Technologies</p>
 </div>
 </body></html>`);
   w.document.close();

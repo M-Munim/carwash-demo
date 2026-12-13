@@ -134,7 +134,7 @@ export async function buildReceiptPdf(order, { walletBalance } = {}) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(...GREY);
-  doc.text(`Receipt generated ${new Date().toLocaleString('en-GB')}`, pageWidth / 2, pageHeight - 7, { align: 'center' });
+  doc.text(`Receipt generated ${new Date().toLocaleString('en-GB')} · Powered by One Bridge Technologies`, pageWidth / 2, pageHeight - 7, { align: 'center' });
 
   return doc.output('blob');
 }

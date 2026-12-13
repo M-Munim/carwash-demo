@@ -312,6 +312,8 @@ export default function LoginPage() {
           </ul>
           <p className="mt-2 text-xs text-gray-500">All data is sample data and stays in this browser. Use "Reset demo data" in the menu to start fresh.</p>
         </div>
+
+        <p className="text-center text-xs text-gray-400">Powered by One Bridge Technologies</p>
       </div>
 
       {toast && (

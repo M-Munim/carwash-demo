@@ -156,7 +156,7 @@ export async function downloadDayReportPdf(report, { printedBy } = {}) {
     doc.setPage(p);
     doc.setFontSize(7.5);
     doc.setTextColor(...GREY);
-    doc.text(`WashDesk — Daily Report · ${period}`, margin, doc.internal.pageSize.getHeight() - 6);
+    doc.text(`WashDesk — Daily Report · ${period} · Powered by One Bridge Technologies`, margin, doc.internal.pageSize.getHeight() - 6);
     doc.text(`Page ${p} of ${pages}`, pageWidth - margin, doc.internal.pageSize.getHeight() - 6, { align: 'right' });
   }
 
