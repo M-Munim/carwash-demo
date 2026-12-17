@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Search, Phone, X, Clock, Droplets, CheckCircle,
   RefreshCw, ClipboardList, Copy, Trash2, MessageCircle, Plus, CalendarPlus, CalendarDays,
-  Loader2, AlertCircle, ChevronLeft, ChevronRight, Wallet as WalletIcon,
+  Loader2, AlertCircle, ChevronLeft, ChevronRight, Wallet as WalletIcon, Wrench,
 } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import Header from '../components/Header';
@@ -13,6 +13,8 @@ import ConfirmationDialog from '../components/ConfirmationDialog';
 import NewOrderModal from '../components/NewOrderModal';
 import DeleteOrderModal from '../components/DeleteOrderModal';
 import AppointmentModal from '../components/AppointmentModal';
+import JobCardModal from '../components/JobCardModal';
+import { STATUS_LABEL as JOB_STATUS_LABEL, STATUS_PILL as JOB_STATUS_PILL } from '../../utils/jobCards';
 import { useAuth } from '../contexts/AuthContext';
 import { copyText, getWhatsAppUrl, toWhatsAppNumber } from '../../utils/location';
 import {
@@ -25,7 +27,7 @@ import {
   fetchDeletedBookingHistory, saveOrderReceipt, updateOrderPrice as saveOrderPrice, fetchPriceChangeHistory,
   leftOpen, dayText,
 } from '../../utils/carWashApi';
-import { walletService } from '../../utils/axiosInstance';
+import { walletService, jobCardService } from '../../utils/axiosInstance';
 import { WALLET_METHOD, REST_METHODS, paidFromWallet, partWallet, walletPart, walletPaymentText } from '../../utils/wallet';
 
 /**
@@ -560,6 +562,7 @@ function WalletPay({ order, balance, busy, onPay }) {
 // ─────────────────────────────────────────────────────────────
 function OrderDrawer({
   order, onClose, onTogglePaid, onPayWallet, onUndoWallet, onChangeStage, onCopyMessage, canDelete, onDelete, busy,
+  onCreateJobCard, onOpenJobCard,
 }) {
   // The customer's wallet balance (undefined while loading, null when they have none)
   // (loaded again when the phone or the paid status changes)
@@ -693,6 +696,42 @@ function OrderDrawer({
               Not closed: this order is from {dayText(order.date)} and is still {STAGE_META[order.stage].label}.
               It no longer shows on the queue screen. Set it to Collected (or delete it if the car never came).
             </p>
+          )}
+
+          {/* Job card: the workshop work order behind this order (tint, coating, PPF, or any order) */}
+          <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mt-4 mb-2">Job Card</div>
+          {order.jobCard ? (
+            <div className="flex items-center justify-between gap-3 border border-gray-200 rounded-lg px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-gray-900">{order.jobCard.job_number}</div>
+                <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${JOB_STATUS_PILL[order.jobCard.status] || ''}`}>
+                  {JOB_STATUS_LABEL[order.jobCard.status] || order.jobCard.status}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenJobCard(order.jobCard.id)}
+                className={`text-xs font-medium px-3 py-1.5 transition-colors ${TONE.ghost}`}
+              >
+                Open job card
+              </button>
+            </div>
+          ) : order.stage !== 'collected' ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => onCreateJobCard(order)}
+                disabled={busy}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-[12.5px] font-semibold border border-[var(--primary)] text-[var(--primary-dark)] bg-white hover:bg-[var(--primary-light)] transition-colors disabled:opacity-60"
+              >
+                <Wrench className="w-3.5 h-3.5" aria-hidden="true" /> Create job card
+              </button>
+              <p className="mt-1.5 text-[11px] text-gray-500">
+                Copies the customer, phone, plate, car and services. The order&apos;s stage then follows the job card, and Invoice and deliver closes this order.
+              </p>
+            </div>
+          ) : (
+            <p className="text-[12px] text-gray-500">No job card. This order is already collected.</p>
           )}
 
           {/* Order details */}
@@ -1285,6 +1324,30 @@ export default function OrdersPage() {
   }, [pendingCancel]);
 
   // Wash stage: shown at once (and on the queue screen after its next refresh), undone if the save fails.
+  // The job card opened over this page (from an order's badge or its details)
+  const [jobCardOpenId, setJobCardOpenId] = useState(null);
+
+  /** "Create job card": made from the order on the server (or a hand-made one for the car is linked). */
+  const createJobCard = useCallback(async (order) => {
+    if (busyIds.has(order.id)) return;
+    setBusy(order.id, true);
+    try {
+      const res = await jobCardService.fromOrder(order.originalId);
+      const job = res.data?.data;
+      const jobCard = { id: job.id, job_number: job.job_number, status: job.status };
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, jobCard } : o)));
+      setToast({ message: res.data?.message || `Job card ${job.job_number} created`, type: 'success' });
+      setJobCardOpenId(job.id);
+    } catch (error) {
+      console.error(`Create job card for #${order.id} error:`, error);
+      const existing = error?.data?.job_card_id || error?.response?.data?.job_card_id;
+      setToast({ message: error.message || 'Could not create the job card.', type: 'error' });
+      if (existing) setJobCardOpenId(existing);
+    } finally {
+      setBusy(order.id, false);
+    }
+  }, [busyIds, setBusy]);
+
   const changeStage = useCallback(async (order, stage) => {
     if (busyIds.has(order.id) || order.stage === stage) return;
     setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, stage, hasPaymentStatus: true } : o)));
@@ -1750,6 +1813,16 @@ export default function OrdersPage() {
                                 App · {o.queue}
                               </span>
                             )}
+                            {o.jobCard && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setJobCardOpenId(o.jobCard.id); }}
+                                className={`flex items-center gap-1 mt-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-semibold hover:underline ${JOB_STATUS_PILL[o.jobCard.status] || 'bg-gray-100 text-gray-700'}`}
+                                title={`Job card ${o.jobCard.job_number}: ${JOB_STATUS_LABEL[o.jobCard.status] || o.jobCard.status}. Click to open.`}
+                              >
+                                <Wrench className="w-2.5 h-2.5" aria-hidden="true" /> {o.jobCard.job_number} · {JOB_STATUS_LABEL[o.jobCard.status] || o.jobCard.status}
+                              </button>
+                            )}
                           </td>
                           <td className="px-3.5 py-3">
                             <div className="text-sm font-medium text-gray-900 whitespace-nowrap">{o.customer.name}</div>
@@ -1938,6 +2011,20 @@ export default function OrdersPage() {
           canDelete={canDelete}
           onDelete={setPendingDelete}
           busy={busyIds.has(selectedOrder.id)}
+          onCreateJobCard={createJobCard}
+          onOpenJobCard={setJobCardOpenId}
+        />
+      )}
+
+      {jobCardOpenId && (
+        <JobCardModal
+          key={jobCardOpenId}
+          id={jobCardOpenId}
+          onClose={() => setJobCardOpenId(null)}
+          onChanged={(job, message) => {
+            setToast({ message: message || `${job.job_number} saved`, type: 'success' });
+            loadData({ background: true });
+          }}
         />
       )}
 

@@ -170,6 +170,8 @@ export function mapBookingToOrder(b) {
     subtotal,
     total: num(b.price),
     priceNote: b.price_note || '', // why staff changed the price; staff only
+    // The job card made from / linked to this order: { id, job_number, status } or null
+    jobCard: b.job_card || null,
     cleaner: null,
     notes: b.special_instructions || '',
   };

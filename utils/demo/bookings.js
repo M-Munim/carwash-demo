@@ -202,7 +202,12 @@ seeder(10, (d) => {
 // ── routes ──────────────────────────────────────────────────
 
 /** A booking with wallet_paid: the QAR paid from a wallet (all, or part with the rest by Cash / Card). */
-const withWalletPaid = (db, b) => ({ ...formatBooking(b), wallet_paid: walletPaidFor(db, b.id).paid });
+/** The job card made from / linked to an order: { id, job_number, status } or null (newest not cancelled). */
+const jobCardFor = (db, bookingId) => {
+  const j = (db.job_cards || []).filter((x) => x.booking_id === bookingId && x.status !== 'cancelled').sort((x, y) => y.id - x.id)[0];
+  return j ? { id: j.id, job_number: j.job_number, status: j.status } : null;
+};
+const withWalletPaid = (db, b) => ({ ...formatBooking(b), wallet_paid: walletPaidFor(db, b.id).paid, job_card: jobCardFor(db, b.id) });
 const live = (d) => d.bookings.filter((b) => !b.is_deleted);
 
 route('POST', '/api/v1/booking/all-bookings', ({ db, body }) => {

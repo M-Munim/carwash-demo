@@ -201,6 +201,8 @@ export const API_PATHS = {
         STATUS: (id) => `/api/v1/job-cards/status/${id}`,
         TECHNICIANS: "/api/v1/job-cards/technicians",
         INVOICE: (id) => `/api/v1/job-cards/invoice/${id}`,
+        FROM_ORDER: (bookingId) => `/api/v1/job-cards/from-order/${bookingId}`,
+        LINK_ORDER: (id) => `/api/v1/job-cards/link-order/${id}`,
         PHOTOS: (id) => `/api/v1/job-cards/${id}/photos`,
         PHOTO: (photoId) => `/api/v1/job-cards/photo/${photoId}`,
         PHOTO_DELETE: (photoId) => `/api/v1/job-cards/photo/delete/${photoId}`,

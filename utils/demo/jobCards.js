@@ -213,6 +213,49 @@ function insertJobOrder(d, job, pay, when) {
   return row;
 }
 
+// ── job card ↔ order link (same as jobCardService.fromOrder / linkOrder) ──
+/** Order stage (bookings.status) for each job card status, so the order follows the job card. */
+const ORDER_STAGE_FOR = { open: 'waiting', in_progress: 'washing', quality_check: 'washing', ready: 'ready', delivered: 'collected' };
+/** Order stages a job card can still be made for or linked to. */
+const LINKABLE_STAGES = ['waiting', 'washing', 'ready'];
+
+const parseList = (v) => {
+  if (Array.isArray(v)) return v;
+  try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x : [x]; } catch { return v ? [String(v)] : []; }
+};
+const orderNames = (b) => {
+  const main = parseList(b.sub_Service).length ? parseList(b.sub_Service) : String(b.package || '').split(',');
+  return [...new Set([...main, ...String(b.add_ons || '').split(',')].map((x) => String(x).trim()).filter(Boolean))];
+};
+/** The order's services as job card lines, priced from the price list for the order's vehicle. */
+function servicesFromOrder(b) {
+  const lines = orderNames(b).map((name) => ({ name, price: Number(servicePrice(name, b.car_name) ?? findExtra(name)?.price) || 0 }));
+  if (lines.length === 1 && !lines[0].price && Number(b.price) > 0) lines[0].price = round2(b.price);
+  return lines;
+}
+
+/** A live car wash order still open at the branch with no job card yet. */
+function openOrderForLink(d, bookingId) {
+  const b = (d.bookings || []).find((x) => x.id === bookingId && !x.is_deleted);
+  if (!b) throw httpError(404, 'Order not found');
+  if (String(b.Service || '').trim().toLowerCase() !== 'car wash') throw bad('Only a car wash order can have a job card');
+  if (!LINKABLE_STAGES.includes(String(b.status || '').toLowerCase())) {
+    throw httpError(409, `Order #${b.booking_number} is ${b.status}. A job card can only be made for an order that is waiting, washing or ready.`);
+  }
+  const linked = (d.job_cards || []).find((j) => j.booking_id === b.id && j.status !== 'cancelled');
+  if (linked) throw httpError(409, `Order #${b.booking_number} already has job card ${linked.job_number}`, { job_card_id: linked.id });
+  return b;
+}
+
+/** Moves a linked order to `stage` while it is still open at the branch. */
+function moveOrderStage(d, bookingId, stage) {
+  const b = bookingId && (d.bookings || []).find((x) => x.id === bookingId && !x.is_deleted);
+  if (!b || !stage || !LINKABLE_STAGES.includes(b.status) || b.status === stage) return false;
+  b.status = stage;
+  b.updated_at = nowIso();
+  return true;
+}
+
 const invoiceNote = (bookingNumber, { payment_method, payment_type, payment_status }) =>
   `Invoiced as order #${bookingNumber} (${payment_status}, ${[payment_method, payment_type].filter(Boolean).join(' · ')})`;
 
@@ -956,6 +999,8 @@ route('POST', '/api/v1/job-cards/status/:id', ({ db, params, body, user }) => {
     row.qc_at = now;
   }
   addEvent(db, id, from, status, note.value, by, now);
+  // the linked order (e.g. from the app) moves with the job card
+  if (!row.invoiced_at) moveOrderStage(db, row.booking_id, ORDER_STAGE_FOR[status]);
   const job = getJob(db, id);
   logActivity(db, user, {
     action: 'job_card.status', entity: 'job_card',
@@ -976,26 +1021,140 @@ route('POST', '/api/v1/job-cards/invoice/:id', ({ db, params, body, user }) => {
 
   const row = (db.job_cards || []).find((j) => j.id === id);
   if (!row) throw httpError(404, 'Job card not found');
-  if (row.booking_id) throw httpError(409, 'This job card already has an invoice', { booking_id: row.booking_id });
+  if (row.invoiced_at || row.status === 'delivered') throw httpError(409, 'This job card already has an invoice', { booking_id: row.booking_id });
   if (row.status !== 'ready') throw httpError(409, `Only a Ready job card can be invoiced. This one is ${row.status.replace('_', ' ')}.`);
 
-  // the job card becomes a normal car wash order, then it is Delivered
+  // A job card linked to an order closes THAT order; only one with no order
+  // (or whose order was deleted or cancelled) becomes a new car wash order.
   const pay = { payment_method: b.payment_method, payment_type: paymentType, payment_status: b.payment_status };
   const when = new Date();
-  const booking = insertJobOrder(db, formatJob(db, row), pay, when);
+  const current = formatJob(db, row);
+  const linkedOrder = row.booking_id
+    ? (db.bookings || []).find((x) => x.id === row.booking_id && !x.is_deleted && !String(x.status || '').toLowerCase().startsWith('cancel'))
+    : null;
+  let booking;
+  if (linkedOrder) {
+    const names = current.services.map((x) => x.name);
+    Object.assign(linkedOrder, {
+      status: 'collected', ...pay, payment_channel: pay.payment_type,
+      package: names.join(', ') || linkedOrder.package, sub_Service: JSON.stringify(names), package_price: current.total,
+      add_ons: null, add_ons_price: null, subtotal: current.total, price: current.total, updated_at: when.toISOString(),
+    });
+    booking = linkedOrder;
+  } else {
+    booking = insertJobOrder(db, current, pay, when);
+  }
   const by = actor(user);
   row.booking_id = booking.id;
   row.status = 'delivered';
   row.invoiced_at = when.toISOString();
   row.updated_by = by;
   row.updated_at = when.toISOString();
-  addEvent(db, id, 'ready', 'delivered', invoiceNote(booking.booking_number, pay), by, when.toISOString());
+  addEvent(db, id, 'ready', 'delivered', linkedOrder ? invoiceNote(booking.booking_number, pay).replace('Invoiced as order', 'Order').replace(' (', ' closed (') : invoiceNote(booking.booking_number, pay), by, when.toISOString());
   const job = getJob(db, id);
   logActivity(db, user, {
     action: 'job_card.invoice', entity: 'job_card', booking_id: String(booking.id),
     new_values: { id, job_number: job.job_number, booking_number: job.order?.booking_number, total: job.total, ...pay },
   });
-  return { success: true, message: `${job.job_number} invoiced as order #${job.order?.booking_number} and delivered`, data: job };
+  return {
+    success: true,
+    message: linkedOrder
+      ? `${job.job_number} delivered. Order #${job.order?.booking_number} closed`
+      : `${job.job_number} invoiced as order #${job.order?.booking_number} and delivered`,
+    data: { ...job, closed_existing_order: !!linkedOrder },
+  };
+});
+
+// "Create job card" on an order: customer by phone, car by plate, services copied, order id kept.
+// A job card made by hand for the same car is linked instead (linked: true).
+route('POST', '/api/v1/job-cards/from-order/:bookingId', ({ db, params, user }) => {
+  const bookingId = validId(params.bookingId);
+  if (!bookingId) throw httpError(404, 'Order not found');
+  const b = openOrderForLink(db, bookingId);
+  const phone = normalizePhone(b.contact_number);
+  if (!phone) throw bad(`Order #${b.booking_number} has no valid phone number. Add it to the order first.`);
+  if (!normalizePlate(b.car_number)) throw bad(`Order #${b.booking_number} has no plate number. Add it to the order first.`);
+  const by = actor(user);
+  const now = nowIso();
+  let vehicle = vehicleByPlate(db, b.car_number);
+  let customerId;
+  if (vehicle) {
+    const owner = findCustomer(db, vehicle.customer_id);
+    if (owner.phone !== phone) {
+      throw httpError(409, `The plate ${vehicle.plate} is saved for ${owner.name} (another phone number). Check the order, or fix the customer in Customer Data.`, { customer_id: owner.id, vehicle_id: vehicle.id });
+    }
+    customerId = owner.id;
+  } else {
+    let cust = liveCustomers(db).find((c) => c.phone === phone);
+    if (!cust) {
+      cust = { id: nextId('customers'), name: String(b.passenger_name || '').trim() || 'Customer', phone, email: null, notes: null, created_by: by, updated_by: by, is_deleted: 0, created_at: now, updated_at: now };
+      db.customers.push(cust);
+    }
+    customerId = cust.id;
+    vehicle = addVehicleRow(db, customerId, { plate: String(b.car_number).trim(), vehicle_type: b.car_name || null }, by);
+  }
+  const open = (db.job_cards || []).filter((j) => j.vehicle_id === vehicle.id && OPEN_STATUSES.includes(j.status)).sort((x, y) => y.id - x.id)[0];
+  let jobId;
+  let linked = false;
+  if (open) {
+    if (open.booking_id) throw httpError(409, `This car already has an open job card ${open.job_number} for another order. Finish or cancel it first.`, { job_card_id: open.id });
+    open.booking_id = b.id;
+    open.updated_by = by;
+    open.updated_at = now;
+    addEvent(db, open.id, open.status, open.status, `Linked to order #${b.booking_number}`, by, now);
+    jobId = open.id;
+    linked = true;
+  } else {
+    const services = servicesFromOrder(b);
+    jobId = nextId('job_cards');
+    db.job_cards.push({
+      id: jobId, job_number: `JC-${1000 + jobId}`, customer_id: customerId, vehicle_id: vehicle.id,
+      mileage: null, fuel_level: null, damage_notes: null, complaints: b.special_instructions || null,
+      services, total: totalOf(services), technician: null, status: 'open', promised_at: null, notes: `Order #${b.booking_number}`,
+      booking_id: b.id, qc_checklist: [], qc_by: null, qc_at: null, invoiced_at: null,
+      tint_details: services.some((x) => x.name === 'Nano Ceramic Tint')
+        ? { film_brand: 'Nano Ceramic Tint', shades: Object.fromEntries(TINT_WINDOWS.map((w) => [w, null])), installed_on: null, warranty_years: 5, authorized_by: null }
+        : null,
+      inspection_token: null, created_by: by, updated_by: by, created_at: now, updated_at: now,
+    });
+    addEvent(db, jobId, null, 'open', `Job card created from order #${b.booking_number}`, by, now);
+  }
+  const row = db.job_cards.find((j) => j.id === jobId);
+  moveOrderStage(db, b.id, ORDER_STAGE_FOR[row.status]);
+  const job = getJob(db, jobId);
+  logActivity(db, user, {
+    action: linked ? 'job_card.link_order' : 'job_card.from_order', entity: 'job_card', booking_id: String(b.id),
+    new_values: { id: job.id, job_number: job.job_number, booking_number: b.booking_number, plate: job.vehicle.plate, total: job.total },
+  });
+  const message = linked
+    ? `Order #${b.booking_number} linked to the open job card ${job.job_number}`
+    : `Job card ${job.job_number} created from order #${b.booking_number}`;
+  return { status: linked ? 200 : 201, data: { success: true, message, linked, data: job } };
+});
+
+// A job card made by hand gets the customer's order (same plate).
+route('POST', '/api/v1/job-cards/link-order/:id', ({ db, params, body, user }) => {
+  const id = validId(params.id);
+  const row = id && (db.job_cards || []).find((j) => j.id === id);
+  if (!row) throw httpError(404, 'Job card not found');
+  const bookingId = validId(body?.booking_id);
+  if (!bookingId) throw bad('booking_id is required');
+  if (!OPEN_STATUSES.includes(row.status) || row.invoiced_at) throw httpError(409, `A ${row.status} job card can't be linked to an order`);
+  if (row.booking_id) throw httpError(409, 'This job card is already linked to an order', { booking_id: row.booking_id });
+  const b = openOrderForLink(db, bookingId);
+  const current = formatJob(db, row);
+  if (normalizePlate(b.car_number) !== normalizePlate(current.vehicle.plate)) {
+    throw bad(`Order #${b.booking_number} is for plate ${b.car_number || '(none)'}, this job card is for ${current.vehicle.plate}`);
+  }
+  const by = actor(user);
+  row.booking_id = b.id;
+  row.updated_by = by;
+  row.updated_at = nowIso();
+  addEvent(db, id, row.status, row.status, `Linked to order #${b.booking_number}`, by);
+  moveOrderStage(db, b.id, ORDER_STAGE_FOR[row.status]);
+  const job = getJob(db, id);
+  logActivity(db, user, { action: 'job_card.link_order', entity: 'job_card', booking_id: String(b.id), new_values: { id, job_number: job.job_number, booking_number: b.booking_number } });
+  return { success: true, message: `${job.job_number} linked to order #${b.booking_number}`, data: job };
 });
 
 route('POST', '/api/v1/job-cards/:id/photos', ({ db, params, body, files, user }) => {

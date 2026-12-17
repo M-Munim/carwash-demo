@@ -46,7 +46,7 @@ function printJob(job) {
     ${row('Promised for', job.promised_at ? when(job.promised_at) : '')}${row('Notes', job.notes)}
     ${job.tint_details ? row('Window tint', [job.tint_details.film_brand, shadesText(job.tint_details.shades)].filter(Boolean).join(' · ')) : ''}
     ${job.qc_at ? row('Quality check', `Passed ${when(job.qc_at)}${job.qc_by ? ` by ${job.qc_by}` : ''}`) : ''}
-    ${job.order ? row('Invoice', `Order #${job.order.booking_number}`) : ''}</table>
+    ${job.order ? row(job.invoiced_at ? 'Invoice' : 'Order', `Order #${job.order.booking_number}`) : ''}</table>
     <table class="services"><tr><th>Service</th><th>Price</th></tr>
     ${job.services.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(qar(s.price))}</td></tr>`).join('') || '<tr><td colspan="2">—</td></tr>'}
     <tr><th>Total</th><th>${esc(qar(job.total))}</th></tr></table>
@@ -254,8 +254,15 @@ export default function JobCardModal({ id, technicians = [], onClose, onChanged 
                 </div>
               )}
 
+              {/* Made from an order (app, kiosk, branch): Invoice and deliver closes that order */}
+              {!editing && job.order && !job.invoiced_at && job.status !== 'cancelled' && (
+                <p className="text-sm text-sky-900 bg-sky-50 border border-sky-200 px-3 py-2">
+                  Linked to order <b>#{job.order.booking_number}</b>{job.order.service_type === 'app' ? ' from the app' : ''}. The order&apos;s stage follows this job card, and Invoice and deliver closes this order (no new order).
+                </p>
+              )}
+
               {/* Delivered from an invoice: the order and its receipt */}
-              {!editing && job.order && <InvoicedOrder job={job} />}
+              {!editing && job.order && job.invoiced_at && <InvoicedOrder job={job} />}
 
               {invoicing && (
                 <InvoiceForm

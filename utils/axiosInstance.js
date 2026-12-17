@@ -440,6 +440,12 @@ export const jobCardService = {
     /** Ready → an order with payment → Delivered. body: { payment_method, payment_type?, payment_status } */
     invoice: (id, body) => api.post(API_PATHS.JOB_CARDS.INVOICE(id), body),
 
+    /** "Create job card" on an order (backend id): copies customer, car and services, keeps the order id. → { linked, data } */
+    fromOrder: (bookingId) => api.post(API_PATHS.JOB_CARDS.FROM_ORDER(bookingId)),
+
+    /** A job card made by hand gets the customer's order (same plate). */
+    linkOrder: (id, bookingId) => api.post(API_PATHS.JOB_CARDS.LINK_ORDER(id), { booking_id: bookingId }),
+
     /** formData: photos (1–6 photos or videos), caption?, stage? (check_in | after) */
     addPhotos: (id, formData) => api.post(API_PATHS.JOB_CARDS.PHOTOS(id), formData, { headers: { 'Content-Type': undefined }, timeout: 120000 }),
 

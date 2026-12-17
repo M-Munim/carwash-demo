@@ -70,7 +70,11 @@ export function InvoiceForm({ job, onDone, onCancel }) {
           </div>
         </fieldset>
       </div>
-      <p className="text-[11px] text-gray-500">This makes an order in Car Wash Orders (it counts in Day Close) and closes the job card as Delivered. It can only be done once.</p>
+      <p className="text-[11px] text-gray-500">
+        {job.order
+          ? `This closes order #${job.order.booking_number} with this payment and the job card's services and total (no new order), and closes the job card as Delivered. It can only be done once.`
+          : 'This makes an order in Car Wash Orders (it counts in Day Close) and closes the job card as Delivered. It can only be done once.'}
+      </p>
       {error && (
         <div className="flex items-start gap-2 px-3 py-2 text-xs bg-red-50 border border-red-200 text-red-700" role="alert">
           <AlertCircle className="w-4 h-4 shrink-0 mt-px" aria-hidden="true" /><span>{error}</span>
