@@ -11,6 +11,7 @@
 
 import { route, seeder, httpError, nextId, nowIso } from './core';
 import { SAMPLE_CUSTOMERS, SAMPLE_CARS, insertBooking, formatBooking, logActivity } from './bookings';
+import { feedbackFor } from './feedback';
 import { servicePrice, findExtra } from '../priceList';
 
 // ── rules (same as services/jobCardService.js) ─────────────
@@ -168,7 +169,9 @@ function getJob(d, id) {
     .sort((a, b) => a.id - b.id)
     .map((e) => ({ from_status: e.from_status, to_status: e.to_status, note: e.note, created_by: e.created_by, created_at: e.created_at }));
   const b = r.booking_id ? (d.bookings || []).find((x) => x.id === r.booking_id) : null;
-  return { ...formatJob(d, r), events, photos: photosOf(d, id).map(formatPhoto), order: b ? formatBooking(b) : null };
+  // The customer's rating of the linked order (app or WhatsApp feedback page)
+  const rating = b ? feedbackFor(d, b.id)?.rating || null : null;
+  return { ...formatJob(d, r), events, photos: photosOf(d, id).map(formatPhoto), order: b ? formatBooking(b) : null, rating };
 }
 
 function addEvent(d, jobId, from, to, note, by, at = nowIso(), idFn = nextId) {

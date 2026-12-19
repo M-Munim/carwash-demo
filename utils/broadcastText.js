@@ -132,6 +132,10 @@ export const CHAT_NUMBER_TEXT = '+974 4000 0000';
 export const CHAT_LINK = 'https://washdesk-demo.vercel.app/chat';
 export const isWhatsAppLink = (url) => /^https?:\/\/(wa\.me|api\.whatsapp\.com|(www\.)?whatsapp\.com)\b/i.test(String(url || '').trim());
 
+/** A button link ending with this is the after-service feedback request (never a broadcast). */
+export const FEEDBACK_TAG = '{{feedback}}';
+export const isFeedbackTemplate = (tpl) => String(tpl?.button_url || '').trim().endsWith(FEEDBACK_TAG);
+
 /** Why Meta would refuse this button, or '' (none at all is fine). */
 export function buttonProblem(text, url) {
   const t = String(text || '').trim();
@@ -140,8 +144,11 @@ export function buttonProblem(text, url) {
   if (!t) return 'Write the button text, or remove the button.';
   if (!u) return 'Add the link the button opens, or remove the button.';
   if (t.length > MAX_BUTTON_TEXT) return `Keep the button text under ${MAX_BUTTON_TEXT} characters.`;
-  if (/\{\{|\}\}/.test(t) || /\{\{|\}\}/.test(u)) return 'The button cannot have the customer name.';
-  if (!/^https:\/\/[^\s/]+\.[^\s]+$/.test(u)) return `The button link must be a full https:// address, e.g. ${CHAT_LINK}`;
+  if (/\{\{|\}\}/.test(t)) return 'The button text cannot have the customer name.';
+  // {{feedback}} at the very end = each customer's private feedback link (feedback request only)
+  const fixed = u.endsWith(FEEDBACK_TAG) ? u.slice(0, -FEEDBACK_TAG.length) : u;
+  if (/\{\{|\}\}/.test(fixed)) return `The button link can only have ${FEEDBACK_TAG}, at the very end.`;
+  if (!/^https:\/\/[^\s/]+\.[^\s]+$/.test(fixed + (fixed === u ? '' : 'x'))) return `The button link must be a full https:// address, e.g. ${CHAT_LINK}`;
   if (isWhatsAppLink(u)) return `Meta does not allow WhatsApp links (wa.me) in buttons. Use ${CHAT_LINK} instead, it opens the same chat.`;
   return '';
 }

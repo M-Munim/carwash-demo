@@ -14,6 +14,7 @@ import NewOrderModal from '../components/NewOrderModal';
 import DeleteOrderModal from '../components/DeleteOrderModal';
 import AppointmentModal from '../components/AppointmentModal';
 import JobCardModal from '../components/JobCardModal';
+import OrderFeedback from '../components/OrderFeedback';
 import { STATUS_LABEL as JOB_STATUS_LABEL, STATUS_PILL as JOB_STATUS_PILL } from '../../utils/jobCards';
 import { useAuth } from '../contexts/AuthContext';
 import { copyText, getWhatsAppUrl, toWhatsAppNumber } from '../../utils/location';
@@ -27,7 +28,7 @@ import {
   fetchDeletedBookingHistory, saveOrderReceipt, updateOrderPrice as saveOrderPrice, fetchPriceChangeHistory,
   leftOpen, dayText,
 } from '../../utils/carWashApi';
-import { walletService, jobCardService } from '../../utils/axiosInstance';
+import { walletService, jobCardService, feedbackService } from '../../utils/axiosInstance';
 import { WALLET_METHOD, REST_METHODS, paidFromWallet, partWallet, walletPart, walletPaymentText } from '../../utils/wallet';
 
 /**
@@ -562,7 +563,7 @@ function WalletPay({ order, balance, busy, onPay }) {
 // ─────────────────────────────────────────────────────────────
 function OrderDrawer({
   order, onClose, onTogglePaid, onPayWallet, onUndoWallet, onChangeStage, onCopyMessage, canDelete, onDelete, busy,
-  onCreateJobCard, onOpenJobCard,
+  onCreateJobCard, onOpenJobCard, onSendFeedback,
 }) {
   // The customer's wallet balance (undefined while loading, null when they have none)
   // (loaded again when the phone or the paid status changes)
@@ -733,6 +734,10 @@ function OrderDrawer({
           ) : (
             <p className="text-[12px] text-gray-500">No job card. This order is already collected.</p>
           )}
+
+          {/* After-service feedback: WhatsApp request (Google review + rate us) and the rating */}
+          <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mt-4 mb-2">Customer Feedback</div>
+          <OrderFeedback order={order} onSend={onSendFeedback} busy={busy} />
 
           {/* Order details */}
           <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mt-4 mb-2">Order Details</div>
@@ -1343,6 +1348,23 @@ export default function OrdersPage() {
       const existing = error?.data?.job_card_id || error?.response?.data?.job_card_id;
       setToast({ message: error.message || 'Could not create the job card.', type: 'error' });
       if (existing) setJobCardOpenId(existing);
+    } finally {
+      setBusy(order.id, false);
+    }
+  }, [busyIds, setBusy]);
+
+  const sendFeedback = useCallback(async (order) => {
+    if (busyIds.has(order.id)) return;
+    if (order.feedback?.status === 'sent' && !window.confirm('This customer already got the feedback request. Send it again?')) return;
+    setBusy(order.id, true);
+    try {
+      const res = await feedbackService.send(order.originalId);
+      const feedback = res.data?.data || null;
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, feedback } : o)));
+      setToast({ message: res.data?.message || 'Feedback request sent', type: 'success' });
+    } catch (error) {
+      console.error(`Send feedback request for #${order.id} error:`, error);
+      setToast({ message: error.message || 'Could not send the feedback request.', type: 'error' });
     } finally {
       setBusy(order.id, false);
     }
@@ -2013,6 +2035,7 @@ export default function OrdersPage() {
           busy={busyIds.has(selectedOrder.id)}
           onCreateJobCard={createJobCard}
           onOpenJobCard={setJobCardOpenId}
+          onSendFeedback={sendFeedback}
         />
       )}
 

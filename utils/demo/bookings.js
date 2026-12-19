@@ -4,6 +4,7 @@
 import { route, seeder, httpError, nextId, nowIso, dateOnly, isoAt, paginate, getDb } from './core';
 import { SERVICE_GROUPS, TOKEN_LETTERS, EXTRAS_TOKEN_LETTER, servicesPrice } from '../priceList';
 import { walletPaidFor, returnOrderPayment } from './wallet';
+import { feedbackFor } from './feedback';
 
 // ── sample people ───────────────────────────────────────────
 export const SAMPLE_CUSTOMERS = [
@@ -207,7 +208,7 @@ const jobCardFor = (db, bookingId) => {
   const j = (db.job_cards || []).filter((x) => x.booking_id === bookingId && x.status !== 'cancelled').sort((x, y) => y.id - x.id)[0];
   return j ? { id: j.id, job_number: j.job_number, status: j.status } : null;
 };
-const withWalletPaid = (db, b) => ({ ...formatBooking(b), wallet_paid: walletPaidFor(db, b.id).paid, job_card: jobCardFor(db, b.id) });
+const withWalletPaid = (db, b) => ({ ...formatBooking(b), wallet_paid: walletPaidFor(db, b.id).paid, job_card: jobCardFor(db, b.id), feedback: feedbackFor(db, b.id) });
 const live = (d) => d.bookings.filter((b) => !b.is_deleted);
 
 route('POST', '/api/v1/booking/all-bookings', ({ db, body }) => {

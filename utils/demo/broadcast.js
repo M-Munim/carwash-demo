@@ -240,7 +240,10 @@ function templateTextProblem({ body, footer, button_text: buttonText, button_url
   if (!bText && !url) return '';
   if (!bText || !url) return 'a button needs both its text and its link';
   if (bText.length > MAX_BUTTON_TEXT) return `button text must be ${MAX_BUTTON_TEXT} characters or less`;
-  if (/\{\{|\}\}/.test(bText) || /\{\{|\}\}/.test(url)) return "the button can't have {{name}} or other variables";
+  if (/\{\{|\}\}/.test(bText)) return "the button text can't have {{name}} or other variables";
+  // {{feedback}} only at the very end of the link (the after-service feedback request)
+  const fixedUrl = url.endsWith('{{feedback}}') ? url.slice(0, -'{{feedback}}'.length) : url;
+  if (/\{\{|\}\}/.test(fixedUrl)) return 'the button link can only have {{feedback}}, at the very end';
   if (url.length > MAX_BUTTON_URL) return 'the button link is too long';
   let parsed;
   try {

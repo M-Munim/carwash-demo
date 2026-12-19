@@ -461,6 +461,21 @@ export const jobCardService = {
     removeInspectionLink: (id) => api.put(API_PATHS.JOB_CARDS.INSPECTION_LINK_DELETE(id)),
 };
 
+// ---------- FEEDBACK (after-service WhatsApp request + ratings) ----------
+export const feedbackService = {
+    /** params: { page, limit, stars (low|mid|high), source (app|link), from, to (YYYY-MM-DD), search } → { rows, total, summary } */
+    list: (params) => api.get(API_PATHS.FEEDBACK.LIST, { params }),
+
+    /** → { auto, delay_minutes, repeat_days, template_name, google_review_url, ready, problems, template } */
+    getSettings: () => api.get(API_PATHS.FEEDBACK.SETTINGS),
+
+    /** Super Admin. Only the fields given. */
+    saveSettings: (body) => api.put(API_PATHS.FEEDBACK.SETTINGS, body),
+
+    /** Send (or send again) the WhatsApp request for a collected order (backend id). */
+    send: (bookingId) => api.post(API_PATHS.FEEDBACK.SEND(bookingId)),
+};
+
 // ---------- EXPENSES (Super Admin) ----------
 // add / update take a FormData (optional "bill" file). Content-Type is cleared
 // so the browser sets multipart/form-data with the right boundary.

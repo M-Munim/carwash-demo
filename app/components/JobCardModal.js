@@ -14,6 +14,8 @@ import JobDetailsForm, { detailsFrom, detailsBody } from './JobDetailsForm';
 import JobCardPhotos from './JobCardPhotos';
 import CustomerProfileModal from './CustomerProfileModal';
 import { InvoiceForm, InvoicedOrder, ReadyWhatsAppButton } from './JobInvoice';
+import Stars from './Stars';
+import { SOURCE_LABEL, feedbackWhen } from '../../utils/feedback';
 
 const when = (d) => (d ? new Date(String(d).replace(' ', 'T')).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,6 +25,29 @@ function Info({ icon: Icon, label, children }) {
     <div className="flex gap-2 text-sm">
       <Icon className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" aria-hidden="true" />
       <div className="min-w-0"><span className="block text-[11px] text-gray-500">{label}</span><span className="text-gray-900 break-words">{children || '—'}</span></div>
+    </div>
+  );
+}
+
+/** The customer's rating of the linked order (customer app or WhatsApp feedback page). */
+function CustomerRating({ job }) {
+  const r = job.rating;
+  if (!r) {
+    if (job.status !== 'delivered' || !job.order) return null;
+    return <p className="text-sm text-gray-500 border border-gray-200 px-3 py-2">Customer rating: not rated yet.</p>;
+  }
+  const low = r.star <= 2;
+  const parts = [r.quality && `Wash ${r.quality}`, r.staff && `Staff ${r.staff}`, r.time && `Waiting ${r.time}`].filter(Boolean);
+  return (
+    <div className={`border px-3 py-2 text-sm ${low ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50/60'}`}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-semibold text-gray-900">Customer rating</span>
+        <Stars value={r.star} size="w-4 h-4" />
+        <span className="text-xs text-gray-500">{SOURCE_LABEL[r.source] || SOURCE_LABEL.app} · {feedbackWhen(r.created_at)}</span>
+        {low && <span className="text-xs font-semibold text-red-700">Call back</span>}
+      </div>
+      {parts.length > 0 && <p className="mt-0.5 text-xs text-gray-600">{parts.join(' · ')}</p>}
+      {r.comment && <p className="mt-1 text-gray-800 whitespace-pre-line">&ldquo;{r.comment}&rdquo;</p>}
     </div>
   );
 }
@@ -263,6 +288,8 @@ export default function JobCardModal({ id, technicians = [], onClose, onChanged 
 
               {/* Delivered from an invoice: the order and its receipt */}
               {!editing && job.order && job.invoiced_at && <InvoicedOrder job={job} />}
+
+              {!editing && <CustomerRating job={job} />}
 
               {invoicing && (
                 <InvoiceForm

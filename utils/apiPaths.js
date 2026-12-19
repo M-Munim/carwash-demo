@@ -213,6 +213,15 @@ export const API_PATHS = {
         PUBLIC_INSPECTION_MEDIA: (token, mediaId) => `/api/v1/public/inspection/${token}/media/${mediaId}`,
     },
 
+    // After-service feedback: WhatsApp request (Google review + feedback link) and ratings
+    FEEDBACK: {
+        LIST: "/api/v1/feedback",
+        SETTINGS: "/api/v1/feedback/settings",
+        SEND: (bookingId) => `/api/v1/feedback/send/${bookingId}`,
+        // Public (no login): the customer's feedback page
+        PUBLIC: (token) => `/api/v1/public/feedback/${token}`,
+    },
+
     // Running costs: bills, rent, salaries (Super Admin only)
     EXPENSES: {
         GET_ALL: "/api/v1/expenses",

@@ -6,7 +6,7 @@ import WhatsAppPreview from './WhatsAppPreview';
 import PriceFields from './PriceFields';
 import { broadcastService } from '../../utils/axiosInstance';
 import { SERVICE_GROUPS } from '../../utils/priceList';
-import { TEMPLATE_STATUS, valuesProblem, valuesFor } from '../../utils/broadcastText';
+import { TEMPLATE_STATUS, valuesProblem, valuesFor, isFeedbackTemplate } from '../../utils/broadcastText';
 
 /**
  * Pick a message template, pick who gets it and save it as a draft or
@@ -146,7 +146,7 @@ export default function BroadcastComposer({ editing, templates = [], sendingEnab
               <select id="bc-template" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
                 <option value="">Pick a message template</option>
                 {editing?.template_id && !selected && <option value={templateId}>(deleted template)</option>}
-                {templates.map((t) => (
+                {templates.filter((t) => !isFeedbackTemplate(t)).map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} ({(TEMPLATE_STATUS[t.status] || TEMPLATE_STATUS.draft).label})
                   </option>

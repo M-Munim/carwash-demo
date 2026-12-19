@@ -8,6 +8,7 @@ import './inventory';
 import './broadcast';
 import './wallet';
 import './memberships';
+import './feedback';
 
 export { demoAdapter, resetDemoData, CHANGE_TTL_MS } from './core';
 export { DEMO_ACCOUNTS } from './auth';
